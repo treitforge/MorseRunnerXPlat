@@ -1072,7 +1072,7 @@
         "The device-free CE adapter derives the four synchronous callbacks from the inherited TAlSoundOut buffer array, virtualizing only Start's hardware-open boundary. It routes later callbacks through the inherited TAlSoundOut.BufferDone refill branch. Its OnBufAvailable recorder owns all 21 real TContest.GetAudio calls and records callback origin, request number, samples, and filter roles.",
         "The CE adapter verifies five one-Single zero startup frames and then records full blocks for absolute requests 6 through 21. SwapFilters runs after absolute blocks 10 and 20. It does not execute Enabled, DoSetEnabled, TWaitThread, WinMM, PutData, or WAV writes.",
         "The five startup frames are CE physical presentation framing before canonical full blocks. This case does not exercise WAV, raw, or null sink implementations; their exclusion remains separately pending.",
-        "The XPlat adapter reads PhysicalAudioSink.GetDiagnostics startup framing without initializing a device, derives every startup row and aggregate prefix from that production metadata, captures the first 16 production IAudioSink blocks beginning at simulation block 0, and maps only those full blocks to CE absolute requests 6 through 21 for a phase-aligned DSP comparison. The current diagnostics contract truthfully reports no startup frames.",
+        "The XPlat adapter derives startup rows and the aggregate prefix from a device-free observation of the production physical-audio path, captures the first 16 production IAudioSink blocks beginning at simulation block 0, and maps only those full blocks to CE absolute requests 6 through 21 for a phase-aligned DSP comparison. The pre-implementation authoring revision truthfully reports no startup frames.",
         "This vector excludes runtime bandwidth changes and stop/restart behavior. CE restart repeats the five startup requests after resetting BlockNumber, preserves filter histories and roles, modulator phase, AGC memory, and RitPhase, and clears remote stations through Log.Clear; that continuity remains a separate pending case."
       ],
       "input": {
@@ -1102,7 +1102,7 @@
         "fixtureComparison": "exact",
         "observedValueCount": 25,
         "observedValuesSha256": "1ee1a92146433ae17d508856803b69785759d2de39f9c80a1126d46496b7d08e",
-        "firstDivergence": "The current XPlat observation first differs at the prefill summary because no five one-Single physical startup requests are represented. After canonical startup framing aligns the 16 full-block rows, full indexes 0 through 14 match and full index 15 at absolute block 21 first differs at sample 310 because XPlat counts filter phase from full block 1 instead of CE absolute block 6.",
+        "firstDivergence": "The retained pre-implementation XPlat observation first differs at the prefill summary because no five one-Single physical startup requests are represented. After canonical startup framing aligns the 16 full-block rows, full indexes 0 through 14 match and full index 15 at absolute block 21 first differs at sample 310 because XPlat counts filter phase from full block 1 instead of CE absolute block 6.",
         "functionalDivergenceCode": "audio-startup-warmup-and-filter-timing-mismatch"
       },
       "platforms": [
