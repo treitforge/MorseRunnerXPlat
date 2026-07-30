@@ -32,22 +32,70 @@ public sealed class TuiInteractionTests
     }
 
     [Theory]
-    [InlineData(1)]
-    [InlineData(240)]
-    public void DurationSelectorSupportsEveryCeWholeMinute(int minutes)
+    [InlineData(5, 0)]
+    [InlineData(120, 6)]
+    public void DurationSelectorUsesCePresetMinutes(int minutes, int index)
     {
-        var state = new TuiState { DurationIndex = minutes };
+        var state = new TuiState { DurationIndex = index };
 
         Assert.Equal(minutes, state.DurationMinutes);
-        Assert.Contains(minutes, TuiState.DurationMinutesValues);
+        Assert.Equal(CeSettingOptions.DurationMinutes, TuiState.DurationMinutesValues);
+    }
+
+    [Theory]
+    [InlineData("scFieldDay", new[] { 0, 2, 3 }, "Class", "Section")]
+    [InlineData("scIaruHf", new[] { 0, 1, 3 }, "RST", "Exch")]
+    [InlineData("scCwt", new[] { 0, 2, 3 }, "Name", "Exch")]
+    [InlineData("scWpx", new[] { 0, 1, 2 }, "RST", "Nr.")]
+    public void EntryLayoutUsesCeContestSpecificFields(
+        string contestId,
+        int[] expectedFields,
+        string firstLabel,
+        string secondLabel)
+    {
+        var state = new TuiState
+        {
+            ContestIndex = ContestCatalog.All
+                .Select((contest, index) => (contest, index))
+                .Single(item => item.contest.Id.Value == contestId)
+                .index,
+        };
+
+        Assert.Equal(expectedFields, state.VisibleEntryFields);
+        Assert.Equal(firstLabel, state.EntryPresentation.Fields[0].Label);
+        Assert.Equal(secondLabel, state.EntryPresentation.Fields[1].Label);
+    }
+
+    [Fact]
+    public void SweepstakesUsesCeSingleCombinedExchangeField()
+    {
+        var state = new TuiState
+        {
+            ContestIndex = ContestCatalog.All
+                .Select((contest, index) => (contest, index))
+                .Single(item => item.contest.Id.Value == "scArrlSS")
+                .index,
+        };
+
+        Assert.Equal(2, state.VisibleEntryFields.Count);
+        Assert.Equal(0, state.VisibleEntryFields[0]);
+        Assert.Equal(3, state.VisibleEntryFields[1]);
+        ContestEntryField field = Assert.Single(state.EntryPresentation.Fields);
+        Assert.Equal("Nr Prec CK Sect", field.Label);
+        Assert.Equal(EntryFocusTarget.Exchange2, field.Target);
     }
 
     [Theory]
     [InlineData(ConsoleKey.F1, '\0', ConsoleModifiers.None, TuiActionKind.SendCq)]
+    [InlineData(ConsoleKey.UpArrow, '\0', ConsoleModifiers.Alt, TuiActionKind.PreviousLoggedQso)]
+    [InlineData(ConsoleKey.DownArrow, '\0', ConsoleModifiers.Alt, TuiActionKind.NextLoggedQso)]
     [InlineData(ConsoleKey.F9, '\0', ConsoleModifiers.None, TuiActionKind.StartPileup)]
     [InlineData(ConsoleKey.F9, '\0', ConsoleModifiers.Shift, TuiActionKind.StartSingle)]
     [InlineData(ConsoleKey.F9, '\0', ConsoleModifiers.Control, TuiActionKind.StartHst)]
     [InlineData(ConsoleKey.F10, '\0', ConsoleModifiers.None, TuiActionKind.Stop)]
+    [InlineData(ConsoleKey.F9, '\0', ConsoleModifiers.Alt, TuiActionKind.SpeedDown)]
+    [InlineData(ConsoleKey.F10, '\0', ConsoleModifiers.Alt, TuiActionKind.SpeedUp)]
+    [InlineData(ConsoleKey.F10, '\0', ConsoleModifiers.Control, TuiActionKind.SpeedUp)]
     [InlineData(ConsoleKey.F11, '\0', ConsoleModifiers.None, TuiActionKind.Wipe)]
     [InlineData(ConsoleKey.F12, '\0', ConsoleModifiers.None, TuiActionKind.SendNumberQuestion)]
     [InlineData(ConsoleKey.Enter, '\r', ConsoleModifiers.None, TuiActionKind.EnterSendMessage)]
@@ -57,6 +105,8 @@ public sealed class TuiInteractionTests
     [InlineData(ConsoleKey.UpArrow, '\0', ConsoleModifiers.None, TuiActionKind.RitUp)]
     [InlineData(ConsoleKey.UpArrow, '\0', ConsoleModifiers.Control, TuiActionKind.BandwidthUp)]
     [InlineData(ConsoleKey.W, '\u0017', ConsoleModifiers.Control, TuiActionKind.Wipe)]
+    [InlineData(ConsoleKey.W, '\0', ConsoleModifiers.Alt, TuiActionKind.Wipe)]
+    [InlineData(ConsoleKey.U, '\u0015', ConsoleModifiers.Control, TuiActionKind.ToggleContinuousActivity)]
     [InlineData(ConsoleKey.D2, '\0', ConsoleModifiers.Control, TuiActionKind.ToggleQsb)]
     [InlineData(ConsoleKey.S, '\u0013', ConsoleModifiers.Control, TuiActionKind.ToggleSettings)]
     [InlineData(ConsoleKey.T, '\u0014', ConsoleModifiers.Control, TuiActionKind.ToggleResults)]
@@ -85,7 +135,7 @@ public sealed class TuiInteractionTests
     [InlineData(',', TuiActionKind.LogQso)]
     [InlineData('+', TuiActionKind.LogQso)]
     [InlineData('[', TuiActionKind.LogQso)]
-    [InlineData('?', TuiActionKind.ToggleHelp)]
+    [InlineData('?', TuiActionKind.ContextualQuestionMark)]
     public void AlternatePunctuationMapsToSemanticActions(
         char character,
         TuiActionKind expected)
@@ -98,6 +148,28 @@ public sealed class TuiInteractionTests
             control: false);
 
         Assert.Equal(expected, TuiKeyRouter.Map(keyInfo).Kind);
+    }
+
+    [Fact]
+    public async Task QuestionMarkInTheCallsignFieldUsesCeWildcardEntry()
+    {
+        await using InProcessMorseRunnerClient client =
+            InProcessMorseRunnerClient.CreateDefault();
+        using var application = new TuiApplication(client, isHosted: false);
+
+        await application.HandleAsync(
+            new(TuiActionKind.ContextualQuestionMark),
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal("?", application.State.Call);
+        Assert.Equal(TuiView.Operator, application.State.View);
+
+        application.State.ActiveField = 2;
+        await application.HandleAsync(
+            new(TuiActionKind.ContextualQuestionMark),
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(TuiView.Help, application.State.View);
     }
 
     [Fact]
@@ -199,6 +271,26 @@ public sealed class TuiInteractionTests
         SessionSnapshot snapshot = Assert.IsType<SessionSnapshot>(
             application.State.Snapshot);
         Assert.Equal(32, snapshot.CurrentWordsPerMinute);
+    }
+
+    [Fact]
+    public async Task ContinuousActivityUsesTheSharedSessionState()
+    {
+        await using InProcessMorseRunnerClient client =
+            InProcessMorseRunnerClient.CreateDefault();
+        using var application = new TuiApplication(client, isHosted: false);
+        CancellationToken cancellationToken =
+            TestContext.Current.CancellationToken;
+        await application.InitializeAsync(cancellationToken);
+        await application.HandleAsync(
+            new(TuiActionKind.StartPileup),
+            cancellationToken);
+
+        await application.HandleAsync(
+            new(TuiActionKind.ToggleContinuousActivity),
+            cancellationToken);
+
+        Assert.True(application.State.Snapshot?.ContinuousActivity);
     }
 
     [Fact]
@@ -504,6 +596,29 @@ public sealed class TuiInteractionTests
     }
 
     [Fact]
+    public async Task SettingsExposeAndPersistTheCallsignInformationPreference()
+    {
+        await using InProcessMorseRunnerClient client =
+            InProcessMorseRunnerClient.CreateDefault();
+        using var application = new TuiApplication(client, isHosted: false);
+        application.State.View = TuiView.Settings;
+        application.State.SettingsIndex = 15;
+        CancellationToken cancellationToken =
+            TestContext.Current.CancellationToken;
+        await application.InitializeAsync(cancellationToken);
+
+        await application.HandleAsync(
+            new(TuiActionKind.IncreaseSetting),
+            cancellationToken);
+
+        Assert.False(application.State.ShowCallsignInformation);
+        Assert.Contains(
+            "SHOW CALLSIGN INFO  off",
+            TuiRenderer.Render(application.State, 100, 30),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void RendererAdaptsToCompactAndWideTerminals()
     {
         var state = new TuiState
@@ -676,6 +791,7 @@ public sealed class TuiInteractionTests
                 first.State.CustomSerialNumberMinimumDigits = 3;
                 first.State.CustomSerialNumberMaximumDigits = 4;
                 first.State.HstOperatorName = "W7SST";
+                first.State.ShowCallsignInformation = false;
                 first.State.OperatorExchange = "599 #";
                 first.State.CompetitionDurationMinutes = 23;
                 await first.HandleAsync(
@@ -705,6 +821,7 @@ public sealed class TuiInteractionTests
             Assert.Equal(3, second.State.CustomSerialNumberMinimumDigits);
             Assert.Equal(4, second.State.CustomSerialNumberMaximumDigits);
             Assert.Equal("W7SST", second.State.HstOperatorName);
+            Assert.False(second.State.ShowCallsignInformation);
             Assert.Equal("599 #", second.State.OperatorExchange);
             Assert.Equal(23, second.State.CompetitionDurationMinutes);
             Assert.True(second.State.Qsb);

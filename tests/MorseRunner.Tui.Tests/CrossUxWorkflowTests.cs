@@ -211,12 +211,15 @@ public sealed class CrossUxWorkflowTests
 
         Assert.NotNull(tui.State.Snapshot);
         SessionId sessionId = tui.State.Snapshot.SessionId;
+        await tui.HandleAsync(
+            new(TuiActionKind.SendCq),
+            CancellationToken.None);
         CommandResult advance = await client.ExecuteAsync(
             new AdvanceSimulationCommand(
                 RequestId.New(),
                 sessionId,
                 new("tui"),
-                BlockCount: 20),
+                BlockCount: 512),
             TestContext.Current.CancellationToken);
         Assert.True(advance.Accepted, advance.Message);
         SessionSnapshot snapshot = await client.GetSnapshotAsync(

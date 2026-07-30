@@ -25,6 +25,8 @@ The Domain, DSP, and Engine projects must not reference Avalonia, gRPC, generate
 - A session owns its seeded random source. Simulation behavior uses simulation time; wall-clock time is diagnostic only.
 - UI and gRPC handlers send semantic commands and never mutate engine state directly.
 - A station starts copying when an operator transmission begins, then evaluates the complete operator message only after that transmission finishes. Its reply delay begins at the completion boundary.
+- Pile-up and WPX sessions start with no callers. Caller arrivals are scheduled when the operator finishes CQ, TU, or their own call, using the session seed and CE-style activity rules. `Ctrl+U` enables continuous activity for the current session only, causing a caller to be added when an otherwise empty response cycle would not produce one.
+- HST fixes receiver bandwidth at 600 Hz. Bandwidth adjustment commands are accepted as no-ops while HST is running.
 - QSO logging associates truth data only with a completed station that is an exact match or the highest-confidence acceptable near-match for the entered callsign. Ties choose the newest caller. An unrelated completed station remains active and cannot turn a new log entry into a callsign error.
 - A newly logged QSO with an eligible live station is provisionally awaiting station confirmation, including when the operator logs before sending `TU`. The desktop log leaves its error result blank during this state. After the matching station finishes copying a later `TU` and reaches `Done`, the engine updates that same QSO with its truth data, final error, score, and station removal. A QSO with no eligible station remains `NIL`.
 
@@ -38,15 +40,20 @@ The Domain, DSP, and Engine projects must not reference Avalonia, gRPC, generate
 ## UX
 
 - Desktop and terminal clients preserve keyboard-first operation.
+- Desktop and terminal clients implement CE operator shortcuts, including `Ctrl+U` continuous activity, `Alt+W` wipe, `Alt+F9` speed down, and `Alt+F10` or `Ctrl+F10` speed up. XPlat-only score and pause controls remain additive shortcuts.
 - Focus movement, shortcuts, accessibility, and transient editing belong to the UX.
 - View models depend only on `IMorseRunnerClient` and marshal observable changes onto the UI thread.
 - Avalonia uses compiled bindings and declares `x:DataType`.
 - Callsign input and engine matching are case-insensitive. Clients display canonical uppercase callsigns.
-- The QSO entry presents only contest-applicable received fields. ARRL Field Day records class and section, without a signal report; its QSO log and validation never render or compare RST.
+- Callsign entry accepts CE wildcard patterns using `?`. In the terminal client, `?` inserts that wildcard while the callsign field is active and opens keyboard help from other entry fields or views.
+- The QSO entry presents only contest-applicable received fields, using the CE field-definition captions and order in both desktop and terminal clients. It maps the compact operator form back to the engine's canonical RST, exchange-one, and exchange-two values. ARRL Field Day records Class and Section without a signal report; ARRL Sweepstakes presents its one combined `Nr Prec CK Sect` entry; its QSO log and validation never render or compare RST for Field Day.
 - Once station confirmation provides truth data, a QSO preserves every callsign and exchange-field mismatch. The QSO log displays the CE-style ordered correction values, including every incorrect received field, rather than a single summary error category. Normal desktop status does not automatically select or identify an active caller as operator-entered station information.
-- Desktop and terminal QSO logs use contest-specific headings and a dedicated Corrections column. In particular, Field Day presents Class, Sect, and Corrections, without an empty RST column.
+- QSO error flags identify the individual callsign, received-field, and correction cells that differ from station truth. Desktop and terminal logs render those cells as errors while retaining the complete ordered correction values.
+- Desktop and terminal QSO logs use contest-specific headings and a dedicated Corrections column. Selecting a logged contact displays CE-style DXCC callsign information. In particular, Field Day presents Class, Sect, and Corrections, without an empty RST column.
+- The local score table presents the completed contact results and verification state. Online score submission is not part of the standalone application unless a configured service contract is added.
 - Each normal interactive desktop or terminal session receives a fresh random seed, matching CE's varied normal runs. The selected seed remains in the session snapshot, results, and available diagnostics so a scenario can be replayed with an explicit seed through automated clients.
 - Desktop and terminal clients persist changed operator and contest preferences before a normal application shutdown completes. The main desktop window defers closing until that write finishes.
+- Desktop and terminal setup use the CE-selectable duration, receive-speed offset, pitch, bandwidth, and monitor-level values. Imported preferences are normalized to those values before a session starts. Both clients persist the optional callsign-information display preference.
 - A successfully started session clears the prior QSO entry and focuses the callsign field.
 - Debug desktop builds provide a keyboard-only session trace. It reports caller and reply events, exact operator messages, pending QSO confirmation, and final QSO truth-data comparisons without changing release behavior. The trace is copied as JSON on demand and persisted atomically under the results directory while the Debug session runs.
 

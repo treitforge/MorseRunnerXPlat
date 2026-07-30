@@ -8,8 +8,16 @@ public sealed record ScoreWindowViewModel(
     int QsoRatePerHour,
     int HighScore,
     string Contest,
-    string Elapsed)
+    string Elapsed,
+    IReadOnlyList<QsoLogEntryViewModel>? qsoEntries = null)
 {
+    public IReadOnlyList<QsoLogEntryViewModel> Qsos { get; } = qsoEntries ?? [];
+
+    public int VerifiedQsoCount => Qsos.Count(
+        qso => !qso.AwaitingStationConfirmation
+            && !qso.IsDuplicate
+            && String.IsNullOrWhiteSpace(qso.ErrorText));
+
     public string ScoreString =>
         string.Create(
             CultureInfo.InvariantCulture,

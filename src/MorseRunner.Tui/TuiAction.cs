@@ -28,6 +28,7 @@ public enum TuiActionKind
     SaveQso,
     LogQso,
     Wipe,
+    ToggleContinuousActivity,
     Abort,
     RitUp,
     RitDown,
@@ -55,7 +56,10 @@ public enum TuiActionKind
     OpenRecording,
     IncreaseSetting,
     DecreaseSetting,
+    ContextualQuestionMark,
     ToggleHelp,
+    PreviousLoggedQso,
+    NextLoggedQso,
     Quit,
 }
 

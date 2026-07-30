@@ -132,6 +132,9 @@ internal sealed class EngineSession : IAsyncDisposable
     private bool _esmExchangeSent;
     private bool _operatorMessageHasCq;
     private bool _operatorMessageHasThankYou;
+    private bool _operatorMessageHasMyCall;
+    private bool _continuousActivity;
+    private int _noActivityCount;
     private int _currentWordsPerMinute;
     private int _currentBandwidthHz;
     private int _ritOffsetHz;
@@ -547,6 +550,8 @@ internal sealed class EngineSession : IAsyncDisposable
             AdjustRadioControlCommand control => ApplyRadioControl(control),
             SetRadioConditionCommand condition =>
                 ApplyRadioCondition(condition),
+            SetCallerActivityCommand activity =>
+                ApplyCallerActivity(activity),
             LogQsoCommand qso => ApplyLogQso(qso),
             ExpireControlLeaseCommand expired => ApplyControlExpired(expired),
             _ => RejectedResult(
@@ -1378,11 +1383,13 @@ internal sealed class EngineSession : IAsyncDisposable
     {
         _operatorMessageHasCq = false;
         _operatorMessageHasThankYou = false;
+        _operatorMessageHasMyCall = false;
         foreach (OperatorIntent intent in intents)
         {
             _operatorMessageHasCq |= intent == OperatorIntent.Cq;
             _operatorMessageHasThankYou |=
                 intent == OperatorIntent.ThankYou;
+            _operatorMessageHasMyCall |= intent == OperatorIntent.MyCall;
         }
 
         _toneRenderer.LoadMessage(message);
@@ -1391,10 +1398,18 @@ internal sealed class EngineSession : IAsyncDisposable
 
     private void CompleteOperatorTransmission()
     {
+        bool hasCq = _operatorMessageHasCq;
+        bool hasThankYou = _operatorMessageHasThankYou;
+        bool hasMyCall = _operatorMessageHasMyCall;
         CompleteStationReception();
 
-        if (_operatorMessageHasCq
-            || (_operatorMessageHasThankYou
+        AddCallersForCompletedOperatorTransmission(
+            hasCq,
+            hasThankYou,
+            hasMyCall);
+
+        if (hasCq
+            || (hasThankYou
                 && _qsoCountSinceStationId
                     >= _settings.StationIdRate))
         {
@@ -1403,31 +1418,73 @@ internal sealed class EngineSession : IAsyncDisposable
 
         _operatorMessageHasCq = false;
         _operatorMessageHasThankYou = false;
+        _operatorMessageHasMyCall = false;
     }
 
     private void AddCallersAtCurrentBlock()
     {
         OperatorRunMode runMode = ToOperatorRunMode(_settings.RunModeId);
-        int activeCount = _stations.Count(
-            station => !station.IsComplete);
-        int maximumCallers = runMode switch
-        {
-            OperatorRunMode.Stop => 0,
-            OperatorRunMode.SingleCall => 1,
-            _ => Math.Max(1, _settings.Activity),
-        };
+        int activeCount = _stations.Count(station => !station.IsComplete);
+        int maximumCallers = runMode == OperatorRunMode.SingleCall
+            ? 1
+            : Math.Max(1, _settings.Activity);
         if (activeCount >= maximumCallers)
         {
             return;
         }
 
         int callerInterval = Math.Max(2, 13 - _settings.Activity);
-        int callersToAdd = runMode == OperatorRunMode.Hst
-            ? maximumCallers - activeCount
-            : _simulationBlock % callerInterval == 0
-                ? 1
-                : 0;
+        int callersToAdd = runMode switch
+        {
+            OperatorRunMode.Hst => maximumCallers - activeCount,
+            OperatorRunMode.SingleCall when _simulationBlock % callerInterval == 0 => 1,
+            _ => 0,
+        };
         for (int index = 0; index < callersToAdd; index++)
+        {
+            AddCaller(runMode);
+        }
+    }
+
+    private void AddCallersForCompletedOperatorTransmission(
+        bool hasCq,
+        bool hasThankYou,
+        bool hasMyCall)
+    {
+        OperatorRunMode runMode = ToOperatorRunMode(_settings.RunModeId);
+        if (runMode is OperatorRunMode.Stop
+            or OperatorRunMode.SingleCall
+            or OperatorRunMode.Hst
+            || (!hasCq && !hasThankYou && !hasMyCall))
+        {
+            return;
+        }
+
+        int activeCount = _stations.Count(station => !station.IsComplete);
+        if (!hasCq && activeCount > 0)
+        {
+            activeCount--;
+        }
+
+        int callerCount = Math.Max(
+            0,
+            _randomEffects.Poisson(_settings.Activity / 2f) - activeCount);
+        if (callerCount == 0)
+        {
+            _noActivityCount++;
+            if (_continuousActivity || _noActivityCount > 2)
+            {
+                callerCount = 1;
+                _noActivityCount = 0;
+            }
+        }
+        else
+        {
+            _noActivityCount = 0;
+        }
+
+        int capacity = Math.Max(1, _settings.Activity) - activeCount;
+        for (int index = 0; index < Math.Min(callerCount, capacity); index++)
         {
             AddCaller(runMode);
         }
@@ -1651,6 +1708,11 @@ internal sealed class EngineSession : IAsyncDisposable
                     500);
                 break;
             case RadioControl.Bandwidth:
+                if (ToOperatorRunMode(_settings.RunModeId) == OperatorRunMode.Hst)
+                {
+                    return AcceptedResult();
+                }
+
                 _currentBandwidthHz = Math.Clamp(
                     _currentBandwidthHz + command.Delta,
                     100,
@@ -1704,6 +1766,19 @@ internal sealed class EngineSession : IAsyncDisposable
                     $"Unknown radio condition '{command.Condition}'.");
         }
 
+        _revision++;
+        return AcceptedResult();
+    }
+
+    private CommandResult ApplyCallerActivity(
+        SetCallerActivityCommand command)
+    {
+        if (_state is not (SessionState.Running or SessionState.Paused))
+        {
+            return InvalidState("set caller activity");
+        }
+
+        _continuousActivity = command.Continuous;
         _revision++;
         return AcceptedResult();
     }
@@ -1789,6 +1864,7 @@ internal sealed class EngineSession : IAsyncDisposable
             Exchange2Error = errors.Exchange2,
             Exchange2SecondaryError = errors.Exchange2Secondary,
             ErrorText = errors.ErrorText,
+            ColumnErrorFlags = CreateColumnErrorFlags(errors),
         };
         bool awaitingStationConfirmation = completedStation is null
             && HasEligibleLiveStation(evaluation.Call);
@@ -1915,6 +1991,7 @@ internal sealed class EngineSession : IAsyncDisposable
             Exchange2Error = errors.Exchange2,
             Exchange2SecondaryError = errors.Exchange2Secondary,
             ErrorText = errors.ErrorText,
+            ColumnErrorFlags = CreateColumnErrorFlags(errors),
         };
         Qso[] next = (Qso[])current.Clone();
         next[pending.QsoIndex] = confirmed;
@@ -1949,6 +2026,42 @@ internal sealed class EngineSession : IAsyncDisposable
         }
 
         _score = _verifiedPoints * _verifiedMultipliers.Count;
+    }
+
+    private static uint CreateColumnErrorFlags(QsoErrorEvaluation errors)
+    {
+        uint flags = 0;
+        if (errors.Overall == LogError.Call)
+        {
+            flags |= 1U;
+        }
+
+        if (errors.Exchange1 != LogError.None)
+        {
+            flags |= 1U << 1;
+        }
+
+        if (errors.Exchange1Secondary != LogError.None)
+        {
+            flags |= 1U << 2;
+        }
+
+        if (errors.Exchange2 != LogError.None)
+        {
+            flags |= 1U << 3;
+        }
+
+        if (errors.Exchange2Secondary != LogError.None)
+        {
+            flags |= 1U << 4;
+        }
+
+        if (errors.Overall is LogError.Nil)
+        {
+            flags |= 1U << 5;
+        }
+
+        return flags;
     }
 
     private QsoErrorEvaluation DetermineLogErrors(
@@ -2339,7 +2452,8 @@ internal sealed class EngineSession : IAsyncDisposable
             activeStations,
             _qsbEnabled,
             _currentMonitorLevelDb,
-            _qskEnabled);
+            _qskEnabled,
+            _continuousActivity);
     }
 
     private void FailPendingCommands(Exception exception)

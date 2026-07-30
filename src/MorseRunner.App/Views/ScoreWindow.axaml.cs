@@ -14,7 +14,8 @@ public sealed partial class ScoreWindow : Window
             0,
             0,
             "CQ WPX",
-            "00:00.000"))
+            "00:00.000",
+            []))
     {
     }
 

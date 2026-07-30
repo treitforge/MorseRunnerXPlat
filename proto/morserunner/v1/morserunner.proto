@@ -186,6 +186,7 @@ message CommandEnvelope {
     EnterSendMessageCommand enter_send_message = 19;
     SetRadioConditionCommand set_radio_condition = 20;
     ResetOperatorEntryCommand reset_operator_entry = 21;
+    SetCallerActivityCommand set_caller_activity = 22;
   }
 }
 
@@ -242,6 +243,10 @@ enum RadioConditionMessage {
 message SetRadioConditionCommand {
   RadioConditionMessage condition = 1;
   bool enabled = 2;
+}
+
+message SetCallerActivityCommand {
+  bool continuous = 1;
 }
 
 message LogQsoCommand {
@@ -335,6 +340,7 @@ message SessionSnapshotMessage {
   bool qsb_enabled = 28;
   double current_monitor_level_db = 29;
   bool qsk_enabled = 30;
+  bool continuous_activity = 31;
 }
 
 message ActiveStationMessage {

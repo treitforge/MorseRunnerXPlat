@@ -36,6 +36,7 @@
     <KeyBinding Gesture="Alt+Enter" Command="{Binding LogQsoOnlyCommand}" />
     <KeyBinding Gesture="Ctrl+W" Command="{Binding WipeCommand}" />
     <KeyBinding Gesture="Alt+W" Command="{Binding WipeCommand}" />
+    <KeyBinding Gesture="Ctrl+U" Command="{Binding ToggleContinuousActivityCommand}" />
     <KeyBinding Gesture="Escape" Command="{Binding AbortCommand}" />
     <KeyBinding Gesture="Up" Command="{Binding RitUpCommand}" />
     <KeyBinding Gesture="Down" Command="{Binding RitDownCommand}" />
@@ -43,6 +44,9 @@
     <KeyBinding Gesture="Ctrl+Down" Command="{Binding BandwidthDownCommand}" />
     <KeyBinding Gesture="PageUp" Command="{Binding SpeedUpCommand}" />
     <KeyBinding Gesture="PageDown" Command="{Binding SpeedDownCommand}" />
+    <KeyBinding Gesture="Alt+F9" Command="{Binding SpeedDownCommand}" />
+    <KeyBinding Gesture="Alt+F10" Command="{Binding SpeedUpCommand}" />
+    <KeyBinding Gesture="Ctrl+F10" Command="{Binding SpeedUpCommand}" />
     <KeyBinding Gesture="Ctrl+P" Command="{Binding PauseCommand}" />
     <KeyBinding Gesture="Ctrl+R" Command="{Binding ResumeCommand}" />
   </Window.KeyBindings>
@@ -84,6 +88,18 @@
       <Setter Property="Foreground" Value="#F4F8FB" />
       <Setter Property="BorderBrush" Value="#2A465C" />
     </Style>
+    <Style Selector="TextBlock.qsoCall">
+      <Setter Property="Foreground" Value="#F4F8FB" />
+    </Style>
+    <Style Selector="TextBlock.qsoValue">
+      <Setter Property="Foreground" Value="#DCE7EF" />
+    </Style>
+    <Style Selector="TextBlock.qsoCorrection">
+      <Setter Property="Foreground" Value="#7CE7CB" />
+    </Style>
+    <Style Selector="TextBlock.qsoError">
+      <Setter Property="Foreground" Value="#FF7373" />
+    </Style>
   </Window.Styles>
 
   <DockPanel>
@@ -123,7 +139,21 @@
         <MenuItem Header="NR?" HotKey="F12" Command="{Binding SendNumberQuestionCommand}" />
       </MenuItem>
       <MenuItem Header="_Settings">
-        <MenuItem Header="Focus station setup" Click="FocusSetupClick" />
+        <MenuItem Header="Call..." Tag="StationCallBox" Click="FocusControlClick" />
+        <MenuItem Header="Sent exchange..." Tag="OperatorExchangeInput" Click="FocusControlClick" />
+        <Separator />
+        <MenuItem Header="CW Speed" Tag="CwSpeedInput" Click="FocusControlClick" />
+        <MenuItem Header="CW Min RX Speed" Tag="ReceiveBelowInput" Click="FocusControlClick" />
+        <MenuItem Header="CW Max RX Speed" Tag="ReceiveAboveInput" Click="FocusControlClick" />
+        <MenuItem Header="CW Pitch" Tag="PitchSelector" Click="FocusControlClick" />
+        <MenuItem Header="CW Bandwidth" Tag="BandwidthSelector" Click="FocusControlClick" />
+        <MenuItem Header="Mon. Level" Tag="MonitorSlider" Click="FocusControlClick" />
+        <MenuItem Header="Serial NR" Tag="SerialNumberRangeSelector" Click="FocusControlClick" />
+        <Separator />
+        <MenuItem Header="Activity" Tag="ActivitySlider" Click="FocusControlClick" />
+        <MenuItem Header="Duration" Tag="DurationInput" Click="FocusControlClick" />
+        <MenuItem Header="HST Operator" Tag="HstOperatorInput" Click="FocusControlClick" />
+        <Separator />
         <MenuItem
             Header="Show callsign information"
             ToggleType="CheckBox"
@@ -189,13 +219,11 @@
                   ItemsSource="{Binding RunModes}"
                   SelectedItem="{Binding SelectedRunMode}" />
               <TextBlock Foreground="#91A6B8" Text="Duration" />
-              <NumericUpDown
+              <ComboBox
                   x:Name="DurationInput"
                   AutomationProperties.Name="Session duration"
-                  Increment="1"
-                  Maximum="240"
-                  Minimum="1"
-                  Value="{Binding DurationMinutes}" />
+                  ItemsSource="{Binding DurationOptions}"
+                  SelectedItem="{Binding DurationMinutes}" />
               <TextBlock Foreground="#91A6B8" Text="Call" />
               <TextBox
                   x:Name="StationCallBox"
@@ -203,6 +231,7 @@
                   Text="{Binding StationCall}" />
               <TextBlock Foreground="#91A6B8" Text="Sent exchange" />
               <TextBox
+                  x:Name="OperatorExchangeInput"
                   AutomationProperties.Name="Sent exchange"
                   Text="{Binding OperatorExchange}" />
               <Grid ColumnDefinitions="*,110" ColumnSpacing="10">
@@ -223,24 +252,24 @@
                     VerticalAlignment="Center"
                     Foreground="#91A6B8"
                     Text="RX slower by" />
-                <NumericUpDown
+                <ComboBox
                     Grid.Column="1"
+                    x:Name="ReceiveBelowInput"
                     AutomationProperties.Name="Maximum receive speed below operator speed"
-                    Minimum="0"
-                    Maximum="10"
-                    Value="{Binding ReceiveSpeedBelowWpm}" />
+                    ItemsSource="{Binding ReceiveSpeedOffsetOptions}"
+                    SelectedItem="{Binding ReceiveSpeedBelowWpm}" />
               </Grid>
               <Grid ColumnDefinitions="*,110" ColumnSpacing="10">
                 <TextBlock
                     VerticalAlignment="Center"
                     Foreground="#91A6B8"
                     Text="RX faster by" />
-                <NumericUpDown
+                <ComboBox
                     Grid.Column="1"
+                    x:Name="ReceiveAboveInput"
                     AutomationProperties.Name="Maximum receive speed above operator speed"
-                    Minimum="0"
-                    Maximum="10"
-                    Value="{Binding ReceiveSpeedAboveWpm}" />
+                    ItemsSource="{Binding ReceiveSpeedOffsetOptions}"
+                    SelectedItem="{Binding ReceiveSpeedAboveWpm}" />
               </Grid>
               <TextBlock Foreground="#91A6B8" Text="Serial number range" />
               <ComboBox
@@ -294,6 +323,7 @@
               </Grid>
               <TextBlock Foreground="#91A6B8" Text="HST operator" />
               <TextBox
+                  x:Name="HstOperatorInput"
                   AutomationProperties.Name="HST operator name"
                   Text="{Binding HstOperatorName}" />
               <Grid ColumnDefinitions="*,110" ColumnSpacing="10">
@@ -301,21 +331,19 @@
                     VerticalAlignment="Center"
                     Foreground="#91A6B8"
                     Text="Pitch Hz" />
-                  <NumericUpDown
-                      Grid.Column="1"
-                      AutomationProperties.Name="CW pitch"
-                      Minimum="300"
-                      Maximum="900"
-                      Increment="50"
-                      Value="{Binding PitchHz}" />
+                <ComboBox
+                    Grid.Column="1"
+                    x:Name="PitchSelector"
+                    AutomationProperties.Name="CW pitch"
+                    ItemsSource="{Binding PitchOptions}"
+                    SelectedItem="{Binding PitchHz}" />
               </Grid>
               <TextBlock Foreground="#91A6B8" Text="CW Bandwidth" />
-              <Slider
+              <ComboBox
+                  x:Name="BandwidthSelector"
                   AutomationProperties.Name="Receiver bandwidth"
-                  Minimum="100"
-                  Maximum="600"
-                  TickFrequency="50"
-                  Value="{Binding BandwidthHz}" />
+                  ItemsSource="{Binding BandwidthOptions}"
+                  SelectedItem="{Binding BandwidthHz}" />
               </StackPanel>
               <TextBlock Foreground="#91A6B8" Text="Monitor Level" />
               <Slider
@@ -325,7 +353,7 @@
                   IsSnapToTickEnabled="True"
                   Minimum="-60"
                   Maximum="0"
-                  TickFrequency="5"
+                  TickFrequency="20"
                   ToolTip.Tip="Monitor level in dB"
                   Value="{Binding MonitorLevel}"
                   ValueChanged="MonitorLevelChanged" />
@@ -346,7 +374,9 @@
               <CheckBox Content="LIDs" IsChecked="{Binding Lids}" />
               <TextBlock Foreground="#91A6B8" Text="Activity" />
               <Slider
+                  x:Name="ActivitySlider"
                   AutomationProperties.Name="Band activity"
+                  IsSnapToTickEnabled="True"
                   Minimum="1"
                   Maximum="9"
                   TickFrequency="1"
@@ -419,10 +449,10 @@
           </Border>
 
           <Border Grid.Row="1" Classes="card">
-            <Grid ColumnDefinitions="2*,*,*,*" ColumnSpacing="10">
-              <StackPanel>
+            <Grid ColumnDefinitions="*,*,*" ColumnSpacing="10">
+              <StackPanel Grid.ColumnSpan="{Binding CallEntryColumnSpan}">
                 <TextBlock Classes="eyebrow" Text="CALL" />
-              <TextBox
+                <TextBox
                   x:Name="CallEntryBox"
                   AutomationProperties.Name="Received callsign"
                   Classes="entry"
@@ -431,34 +461,24 @@
                   Text="{Binding CallEntry}" />
               </StackPanel>
               <StackPanel Grid.Column="1">
-                <TextBlock Classes="eyebrow" Text="RST" />
+                <TextBlock Classes="eyebrow" Text="{Binding PrimaryEntryLabel}" />
                 <TextBox
-                  x:Name="RstEntryBox"
-                  AutomationProperties.Name="Received signal report"
+                  x:Name="PrimaryEntryBox"
+                  AutomationProperties.Name="Received primary exchange"
                   Classes="entry"
                   GotFocus="EntryGotFocus"
-                  TextInput="RstTextInput"
-                  Text="{Binding RstEntry}" />
+                  TextInput="PrimaryEntryTextInput"
+                  Text="{Binding PrimaryEntry}" />
               </StackPanel>
-              <StackPanel Grid.Column="2">
-                <TextBlock Classes="eyebrow" Text="EXCH 1" />
+              <StackPanel Grid.Column="2" IsVisible="{Binding HasSecondaryEntry}">
+                <TextBlock Classes="eyebrow" Text="{Binding SecondaryEntryLabel}" />
                 <TextBox
-                    x:Name="Exchange1EntryBox"
-                    AutomationProperties.Name="Received exchange field one"
+                    x:Name="SecondaryEntryBox"
+                    AutomationProperties.Name="Received secondary exchange"
                     Classes="entry"
                     GotFocus="EntryGotFocus"
-                    TextInput="Exchange1TextInput"
-                    Text="{Binding Exchange1Entry}" />
-              </StackPanel>
-              <StackPanel Grid.Column="3">
-                <TextBlock Classes="eyebrow" Text="EXCH 2" />
-                <TextBox
-                    x:Name="Exchange2EntryBox"
-                    AutomationProperties.Name="Received exchange field two"
-                    Classes="entry"
-                    GotFocus="EntryGotFocus"
-                    TextInput="Exchange2TextInput"
-                    Text="{Binding Exchange2Entry}" />
+                    TextInput="SecondaryEntryTextInput"
+                    Text="{Binding SecondaryEntry}" />
               </StackPanel>
             </Grid>
           </Border>
@@ -505,7 +525,8 @@
                   Margin="0,4,0,10"
                   AutomationProperties.Name="QSO log"
                   Background="#07131E"
-                  ItemsSource="{Binding QsoLog}">
+                  ItemsSource="{Binding QsoLog}"
+                  SelectedItem="{Binding SelectedQso}">
                 <ListBox.ItemTemplate>
                   <DataTemplate x:DataType="viewModels:QsoLogEntryViewModel">
                     <Grid
@@ -513,11 +534,11 @@
                         Margin="8,6"
                         ColumnSpacing="10">
                       <TextBlock Foreground="#7890A5" Text="{Binding Time}" />
-                      <TextBlock Grid.Column="1" FontWeight="SemiBold" Foreground="#F4F8FB" Text="{Binding Call}" />
-                      <TextBlock Grid.Column="2" Foreground="#DCE7EF" Text="{Binding Rst}" />
-                      <TextBlock Grid.Column="3" Foreground="#DCE7EF" Text="{Binding Exchange1}" />
-                      <TextBlock Grid.Column="4" Foreground="#DCE7EF" Text="{Binding Exchange2}" />
-                      <TextBlock Grid.Column="5" HorizontalAlignment="Right" Foreground="#7CE7CB" Text="{Binding Result}" />
+                      <TextBlock Grid.Column="1" Classes="qsoCall" Classes.qsoError="{Binding HasCallError}" FontWeight="SemiBold" Text="{Binding Call}" />
+                      <TextBlock Grid.Column="2" Classes="qsoValue" Classes.qsoError="{Binding HasRstError}" Text="{Binding Rst}" />
+                      <TextBlock Grid.Column="3" Classes="qsoValue" Classes.qsoError="{Binding HasExchange1Error}" Text="{Binding Exchange1}" />
+                      <TextBlock Grid.Column="4" Classes="qsoValue" Classes.qsoError="{Binding HasExchange2Error}" Text="{Binding Exchange2}" />
+                      <TextBlock Grid.Column="5" Classes="qsoCorrection" Classes.qsoError="{Binding HasCorrection}" HorizontalAlignment="Right" Text="{Binding Result}" />
                     </Grid>
                   </DataTemplate>
                 </ListBox.ItemTemplate>
@@ -560,7 +581,7 @@
             <Button
                 Grid.Column="3"
                 Command="{Binding ShowScoreCommand}"
-                Content="Score  F11" />
+                Content="Score  Ctrl+F11" />
           </Grid>
         </Grid>
 

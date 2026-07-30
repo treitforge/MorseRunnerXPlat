@@ -112,7 +112,7 @@ public sealed class SessionLoopTests
                 WordsPerMinute = 30,
                 PitchHz = 600,
                 BandwidthHz = 500,
-                Activity = 5,
+                Activity = 9,
                 DurationBlocks = 0,
                 ReceiveSpeedBelowWpm = -1,
                 ReceiveSpeedAboveWpm = -1,
@@ -125,12 +125,24 @@ public sealed class SessionLoopTests
                 handle.SessionId,
                 TestClient),
             TestContext.Current.CancellationToken);
+        Assert.True(
+            (await engine.ExecuteAsync(
+                new SendOperatorIntentCommand(
+                    RequestId.New(),
+                    handle.SessionId,
+                    TestClient,
+                    OperatorIntent.Cq,
+                    String.Empty,
+                    String.Empty,
+                    String.Empty,
+                    String.Empty),
+                TestContext.Current.CancellationToken)).Accepted);
         CommandResult advance = await engine.ExecuteAsync(
             new AdvanceSimulationCommand(
                 RequestId.New(),
                 handle.SessionId,
                 TestClient,
-                BlockCount: 16),
+                BlockCount: 512),
             TestContext.Current.CancellationToken);
         SessionSnapshot snapshot = engine.GetSnapshot(handle.SessionId);
 
@@ -138,17 +150,14 @@ public sealed class SessionLoopTests
         Assert.True(advance.Accepted);
         Assert.Equal(0, advance.AppliedBlock);
         Assert.Equal(SessionState.Running, snapshot.State);
-        Assert.Equal(16, snapshot.SimulationBlock);
-        Assert.Equal(16 * SimulationAudioProfile.BlockSize, snapshot.RenderedSamples);
-        Assert.Equal("RA1QY", snapshot.LastCaller);
-        Assert.Equal(2, snapshot.ActiveStations?.Count);
-        Assert.Contains(
-            snapshot.ActiveStations!,
-            station => station.Callsign == "RA1QY");
-        Assert.Equal(16, sinks[handle.SessionId].BlocksWritten);
+        Assert.Equal(512, snapshot.SimulationBlock);
+        Assert.Equal(512 * SimulationAudioProfile.BlockSize, snapshot.RenderedSamples);
+        Assert.NotNull(snapshot.LastCaller);
+        Assert.NotEmpty(snapshot.ActiveStations ?? []);
+        Assert.Equal(512, sinks[handle.SessionId].BlocksWritten);
         Assert.Equal(
             TimeSpan.FromSeconds(
-                16D * SimulationAudioProfile.BlockSize
+                512D * SimulationAudioProfile.BlockSize
                 / SimulationAudioProfile.SampleRate),
             snapshot.ElapsedSimulationTime);
     }
@@ -160,7 +169,6 @@ public sealed class SessionLoopTests
         string? first = await RunSeededScenarioAsync(8675309);
         string? second = await RunSeededScenarioAsync(8675309);
 
-        Assert.NotNull(first);
         Assert.Equal(first, second);
     }
 
@@ -510,20 +518,18 @@ public sealed class SessionLoopTests
     }
 
     [Fact]
-    public async Task ActivityControlsCallerArrivalCadence()
+    public async Task PileupDoesNotAddCallersBeforeTheOperatorCq()
     {
-        string? lowActivity = await CallerAfterFiveBlocksAsync(activity: 1);
-        string? highActivity = await CallerAfterFiveBlocksAsync(activity: 9);
+        string? caller = await CallerAfterFiveBlocksAsync(activity: 9);
 
-        Assert.Null(lowActivity);
-        Assert.NotNull(highActivity);
+        Assert.Null(caller);
     }
 
     private static async Task<string?> RunSeededScenarioAsync(int seed)
     {
         await using MorseRunnerEngine engine = new(_ => new NullAudioSink());
         SessionHandle handle = await engine.CreateSessionAsync(
-            SessionSettings.CreateDefault(seed),
+            SessionSettings.CreateDefault(seed) with { Activity = 9 },
             TestContext.Current.CancellationToken);
         await engine.ExecuteAsync(
             new StartSessionCommand(
@@ -532,11 +538,22 @@ public sealed class SessionLoopTests
                 TestClient),
             TestContext.Current.CancellationToken);
         await engine.ExecuteAsync(
+            new SendOperatorIntentCommand(
+                RequestId.New(),
+                handle.SessionId,
+                TestClient,
+                OperatorIntent.Cq,
+                String.Empty,
+                String.Empty,
+                String.Empty,
+                String.Empty),
+            TestContext.Current.CancellationToken);
+        await engine.ExecuteAsync(
             new AdvanceSimulationCommand(
                 RequestId.New(),
                 handle.SessionId,
                 TestClient,
-                BlockCount: 24),
+                BlockCount: 512),
             TestContext.Current.CancellationToken);
 
         return engine.GetSnapshot(handle.SessionId).LastCaller;

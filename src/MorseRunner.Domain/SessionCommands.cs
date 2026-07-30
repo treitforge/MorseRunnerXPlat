@@ -154,6 +154,14 @@ public sealed record SetRadioConditionCommand(
     long? ExpectedRevision = null)
     : SessionCommand(RequestId, SessionId, ClientId, ExpectedRevision);
 
+public sealed record SetCallerActivityCommand(
+    RequestId RequestId,
+    SessionId SessionId,
+    ClientId ClientId,
+    bool Continuous,
+    long? ExpectedRevision = null)
+    : SessionCommand(RequestId, SessionId, ClientId, ExpectedRevision);
+
 public sealed record LogQsoCommand(
     RequestId RequestId,
     SessionId SessionId,

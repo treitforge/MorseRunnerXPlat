@@ -19,6 +19,7 @@ public static class TuiKeyRouter
             {
                 ConsoleKey.Q => new(TuiActionKind.Quit),
                 ConsoleKey.W => new(TuiActionKind.Wipe),
+                ConsoleKey.U => new(TuiActionKind.ToggleContinuousActivity),
                 ConsoleKey.P => new(TuiActionKind.Pause),
                 ConsoleKey.R => new(TuiActionKind.Resume),
                 ConsoleKey.S => new(TuiActionKind.ToggleSettings),
@@ -41,6 +42,7 @@ public static class TuiKeyRouter
                 ConsoleKey.UpArrow => new(TuiActionKind.BandwidthUp),
                 ConsoleKey.DownArrow => new(TuiActionKind.BandwidthDown),
                 ConsoleKey.F9 => new(TuiActionKind.StartHst),
+                ConsoleKey.F10 => new(TuiActionKind.SpeedUp),
                 _ => new(TuiActionKind.None),
             };
         }
@@ -51,6 +53,11 @@ public static class TuiKeyRouter
             {
                 ConsoleKey.LeftArrow => new(TuiActionKind.PreviousRunMode),
                 ConsoleKey.RightArrow => new(TuiActionKind.NextRunMode),
+                ConsoleKey.UpArrow => new(TuiActionKind.PreviousLoggedQso),
+                ConsoleKey.DownArrow => new(TuiActionKind.NextLoggedQso),
+                ConsoleKey.W => new(TuiActionKind.Wipe),
+                ConsoleKey.F9 => new(TuiActionKind.SpeedDown),
+                ConsoleKey.F10 => new(TuiActionKind.SpeedUp),
                 _ => new(TuiActionKind.None),
             };
         }
@@ -90,7 +97,7 @@ public static class TuiKeyRouter
                 new(TuiActionKind.SendCallAndExchange),
             _ when key.KeyChar is '.' or ',' or '+' or '[' =>
                 new(TuiActionKind.LogQso),
-            _ when key.KeyChar is '?' => new(TuiActionKind.ToggleHelp),
+            _ when key.KeyChar is '?' => new(TuiActionKind.ContextualQuestionMark),
             _ when !Char.IsControl(key.KeyChar) =>
                 new(TuiActionKind.InsertCharacter, key.KeyChar),
             _ => new(TuiActionKind.None),

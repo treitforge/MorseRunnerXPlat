@@ -176,6 +176,22 @@ public sealed class GrpcTransportTests
     }
 
     [Fact]
+    public void SetCallerActivityCommandRoundTripsWithoutLoss()
+    {
+        MorseRunner.Domain.SetCallerActivityCommand expected = new(
+            RequestId.New(),
+            SessionId.New(),
+            new ClientId("activity"),
+            Continuous: true,
+            ExpectedRevision: 16);
+
+        SessionCommand actual = TransportMapper.ToDomain(
+            TransportMapper.ToTransport(expected));
+
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
     public void ResetOperatorEntryCommandRoundTripsWithoutLoss()
     {
         MorseRunner.Domain.ResetOperatorEntryCommand expected = new(
@@ -520,6 +536,7 @@ public sealed class GrpcTransportTests
         Assert.Equal(expected.Score, actual.Score);
         Assert.Equal(expected.QsbEnabled, actual.QsbEnabled);
         Assert.Equal(expected.QskEnabled, actual.QskEnabled);
+        Assert.Equal(expected.ContinuousActivity, actual.ContinuousActivity);
         Assert.Equal(
             expected.CurrentMonitorLevelDb,
             actual.CurrentMonitorLevelDb);

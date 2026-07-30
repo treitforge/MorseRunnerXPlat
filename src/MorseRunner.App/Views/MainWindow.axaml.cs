@@ -53,7 +53,8 @@ public sealed partial class MainWindow : Window
                 args.QsoRatePerHour,
                 args.HighScore,
                 args.Contest,
-                args.Elapsed));
+                args.Elapsed,
+                args.Qsos));
         _ = window.ShowDialog(this);
     }
 
@@ -64,9 +65,12 @@ public sealed partial class MainWindow : Window
         string controlName = args.Target switch
         {
             EntryFocusTarget.Call => "CallEntryBox",
-            EntryFocusTarget.Rst => "RstEntryBox",
-            EntryFocusTarget.Exchange1 => "Exchange1EntryBox",
-            EntryFocusTarget.Exchange2 => "Exchange2EntryBox",
+            EntryFocusTarget.Rst when ViewModel.PrimaryEntryTarget == EntryFocusTarget.Rst => "PrimaryEntryBox",
+            EntryFocusTarget.Exchange1 when ViewModel.PrimaryEntryTarget == EntryFocusTarget.Exchange1 => "PrimaryEntryBox",
+            EntryFocusTarget.Exchange2 when ViewModel.PrimaryEntryTarget == EntryFocusTarget.Exchange2 => "PrimaryEntryBox",
+            EntryFocusTarget.Rst when ViewModel.SecondaryEntryTarget == EntryFocusTarget.Rst => "SecondaryEntryBox",
+            EntryFocusTarget.Exchange1 when ViewModel.SecondaryEntryTarget == EntryFocusTarget.Exchange1 => "SecondaryEntryBox",
+            EntryFocusTarget.Exchange2 when ViewModel.SecondaryEntryTarget == EntryFocusTarget.Exchange2 => "SecondaryEntryBox",
             _ => throw new InvalidOperationException(
                 $"Unknown entry focus target '{args.Target}'."),
         };
@@ -111,9 +115,16 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void FocusSetupClick(object? sender, RoutedEventArgs args)
+    private void FocusControlClick(object? sender, RoutedEventArgs args)
     {
-        this.FindControl<TextBox>("StationCallBox")?.Focus();
+        if (sender is not MenuItem { Tag: string controlName })
+        {
+            return;
+        }
+
+        Control? control = this.FindControl<Control>(controlName);
+        control?.BringIntoView();
+        control?.Focus();
     }
 
     private async void MonitorLevelChanged(
@@ -251,14 +262,12 @@ public sealed partial class MainWindow : Window
                 ViewModel.UpdateCallsignInformationForEnteredCall();
             }
 
-            TextBox? rstEntryBox = this.FindControl<TextBox>("RstEntryBox");
             Control? next = focused?.Name switch
             {
-                "CallEntryBox" when rstEntryBox?.IsVisible == true => rstEntryBox,
-                "CallEntryBox" => this.FindControl<TextBox>("Exchange1EntryBox"),
-                "RstEntryBox" => this.FindControl<TextBox>("Exchange1EntryBox"),
-                "Exchange1EntryBox" => this.FindControl<TextBox>("Exchange2EntryBox"),
-                "Exchange2EntryBox" => this.FindControl<TextBox>("CallEntryBox"),
+                "CallEntryBox" => this.FindControl<TextBox>("PrimaryEntryBox"),
+                "PrimaryEntryBox" when ViewModel.HasSecondaryEntry => this.FindControl<TextBox>("SecondaryEntryBox"),
+                "PrimaryEntryBox" => this.FindControl<TextBox>("CallEntryBox"),
+                "SecondaryEntryBox" => this.FindControl<TextBox>("CallEntryBox"),
                 _ => null,
             };
             if (next is not null)
@@ -326,6 +335,53 @@ public sealed partial class MainWindow : Window
 
     private void Exchange2TextInput(object? sender, TextInputEventArgs args)
     {
+        FilterTextInput(
+            sender,
+            args,
+            character => char.IsAsciiLetterOrDigit(character)
+                || character is '/' or ' ',
+            character => char.ToUpperInvariant(character) switch
+            {
+                'A' => '1',
+                'N' => '9',
+                'O' or 'T' => '0',
+                char value => value,
+            });
+    }
+
+    private void PrimaryEntryTextInput(object? sender, TextInputEventArgs args) =>
+        FilterExchangeTextInput(sender, args, ViewModel.PrimaryEntryTarget);
+
+    private void SecondaryEntryTextInput(object? sender, TextInputEventArgs args) =>
+        FilterExchangeTextInput(sender, args, ViewModel.SecondaryEntryTarget);
+
+    private static void FilterExchangeTextInput(
+        object? sender,
+        TextInputEventArgs args,
+        EntryFocusTarget target)
+    {
+        if (target == EntryFocusTarget.Rst)
+        {
+            FilterTextInput(
+                sender,
+                args,
+                char.IsAsciiDigit,
+                character => char.ToUpperInvariant(character) switch
+                {
+                    'A' => '1',
+                    'E' => '5',
+                    'N' => '9',
+                    char value => value,
+                });
+            return;
+        }
+
+        if (target == EntryFocusTarget.Exchange1)
+        {
+            FilterTextInput(sender, args, char.IsAsciiLetterOrDigit, char.ToUpperInvariant);
+            return;
+        }
+
         FilterTextInput(
             sender,
             args,

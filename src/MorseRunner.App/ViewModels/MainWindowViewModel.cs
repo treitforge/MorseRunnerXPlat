@@ -36,7 +36,12 @@ public sealed record QsoLogEntryViewModel(
     int Points,
     bool IsDuplicate,
     bool AwaitingStationConfirmation,
-    string ErrorText)
+    string ErrorText,
+    LogError ExchangeError = LogError.None,
+    LogError Exchange1Error = LogError.None,
+    LogError Exchange1SecondaryError = LogError.None,
+    LogError Exchange2Error = LogError.None,
+    LogError Exchange2SecondaryError = LogError.None)
 {
     public string Exchange => String.Join(
         ' ',
@@ -48,6 +53,25 @@ public sealed record QsoLogEntryViewModel(
             : !string.IsNullOrWhiteSpace(ErrorText)
                 ? ErrorText
                 : string.Empty;
+
+    public bool HasCallError =>
+        !AwaitingStationConfirmation && ExchangeError == LogError.Call;
+
+    public bool HasRstError =>
+        !AwaitingStationConfirmation && Exchange1Error == LogError.Rst;
+
+    public bool HasExchange1Error =>
+        !AwaitingStationConfirmation
+        && (Exchange1Error is not LogError.None and not LogError.Rst
+            || Exchange1SecondaryError != LogError.None);
+
+    public bool HasExchange2Error =>
+        !AwaitingStationConfirmation
+        && (Exchange2Error != LogError.None
+            || Exchange2SecondaryError != LogError.None);
+
+    public bool HasCorrection =>
+        !AwaitingStationConfirmation && !String.IsNullOrWhiteSpace(ErrorText);
 }
 
 public sealed class ScoreSummaryEventArgs(
@@ -56,7 +80,8 @@ public sealed class ScoreSummaryEventArgs(
     int QsoRatePerHour,
     int HighScore,
     string Contest,
-    string Elapsed) : EventArgs
+    string Elapsed,
+    IReadOnlyList<QsoLogEntryViewModel> qsos) : EventArgs
 {
     public int Score { get; } = Score;
 
@@ -69,6 +94,8 @@ public sealed class ScoreSummaryEventArgs(
     public string Contest { get; } = Contest;
 
     public string Elapsed { get; } = Elapsed;
+
+    public IReadOnlyList<QsoLogEntryViewModel> Qsos { get; } = qsos;
 }
 
 public sealed class EntryFocusRequestedEventArgs(
@@ -82,8 +109,6 @@ public sealed class EntryFocusRequestedEventArgs(
 
 public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposable
 {
-    public const int MinimumDurationMinutes = 1;
-    public const int MaximumDurationMinutes = 240;
     public const int MinimumCompetitionDurationMinutes = 1;
     public const int MaximumCompetitionDurationMinutes = 60;
 
@@ -110,6 +135,13 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     private readonly HighScoreStore? _highScoreStore;
     private readonly string? _resultsDirectory;
     private readonly DxccDatabase _dxccDatabase;
+    private readonly IReadOnlyList<int> _durationOptions =
+        CeSettingOptions.DurationMinutes;
+    private readonly IReadOnlyList<int> _pitchOptions = CeSettingOptions.PitchHz;
+    private readonly IReadOnlyList<int> _bandwidthOptions =
+        CeSettingOptions.BandwidthHz;
+    private readonly IReadOnlyList<int> _receiveSpeedOffsetOptions =
+        CeSettingOptions.ReceiveSpeedOffsets;
     private readonly SynchronizationContext? _uiContext;
     private readonly Dictionary<ContestId, string> _operatorExchanges = [];
     private readonly object _snapshotApplicationGate = new();
@@ -161,11 +193,13 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     private string _hstOperatorName = string.Empty;
     private bool _showCallsignInformation = true;
     private string _callsignInformation = string.Empty;
+    private QsoLogEntryViewModel? _selectedQso;
     private IReadOnlyList<ActiveStationSnapshot> _activeStations = [];
     private AudioOutputDevice? _selectedAudioOutputDevice;
     private string _audioDeviceStatus = "Audio devices have not been loaded.";
     private bool _qsk;
     private bool _qsb;
+    private bool _continuousActivity;
     private bool _qrm;
     private bool _qrn;
     private bool _flutter;
@@ -253,6 +287,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         RitDownCommand = CreateRadioCommand(RadioControl.Rit, -50);
         BandwidthUpCommand = CreateRadioCommand(RadioControl.Bandwidth, 50);
         BandwidthDownCommand = CreateRadioCommand(RadioControl.Bandwidth, -50);
+        ToggleContinuousActivityCommand = new AsyncCommand(
+            ToggleContinuousActivityAsync,
+            () => _sessionState is SessionState.Running or SessionState.Paused);
         SpeedUpCommand = new AsyncCommand(
             AdjustSpeedUpAsync,
             () => _sessionState is SessionState.Running or SessionState.Paused);
@@ -295,7 +332,34 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     public IReadOnlyList<SerialNumberRangeOption> SerialNumberRanges { get; } =
         SerialNumberRangeOptions;
 
+    public IReadOnlyList<int> DurationOptions => _durationOptions;
+
+    public IReadOnlyList<int> PitchOptions => _pitchOptions;
+
+    public IReadOnlyList<int> BandwidthOptions => _bandwidthOptions;
+
+    public IReadOnlyList<int> ReceiveSpeedOffsetOptions =>
+        _receiveSpeedOffsetOptions;
+
     public ObservableCollection<QsoLogEntryViewModel> QsoLog { get; } = [];
+
+    public QsoLogEntryViewModel? SelectedQso
+    {
+        get => _selectedQso;
+        set
+        {
+            if (!SetField(ref _selectedQso, value))
+            {
+                return;
+            }
+
+            _callsignInformation = value is null
+                ? string.Empty
+                : FormatCallsignInformation(value.Call);
+            OnPropertyChanged(nameof(CallsignInformation));
+            OnPropertyChanged(nameof(HasCallsignInformation));
+        }
+    }
 
     public ObservableCollection<AudioOutputDevice> AudioOutputDevices { get; } =
         [];
@@ -307,15 +371,19 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         {
             if (value is not null && SetField(ref _selectedContest, value))
             {
-                if (!UsesRstEntry)
-                {
-                    RstEntry = string.Empty;
-                }
+                ClearEntryFields();
 
                 OnPropertyChanged(nameof(ContestName));
                 OnPropertyChanged(nameof(OperatorExchange));
                 OnPropertyChanged(nameof(UsesRstEntry));
                 OnPropertyChanged(nameof(CallEntryColumnSpan));
+                OnPropertyChanged(nameof(PrimaryEntryLabel));
+                OnPropertyChanged(nameof(PrimaryEntryTarget));
+                OnPropertyChanged(nameof(PrimaryEntry));
+                OnPropertyChanged(nameof(HasSecondaryEntry));
+                OnPropertyChanged(nameof(SecondaryEntryLabel));
+                OnPropertyChanged(nameof(SecondaryEntryTarget));
+                OnPropertyChanged(nameof(SecondaryEntry));
                 OnPropertyChanged(nameof(QsoRstLabel));
                 OnPropertyChanged(nameof(QsoExchange1Label));
                 OnPropertyChanged(nameof(QsoExchange2Label));
@@ -340,10 +408,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         get => _durationMinutes;
         set => SetField(
             ref _durationMinutes,
-            Math.Clamp(
-                value,
-                MinimumDurationMinutes,
-                MaximumDurationMinutes));
+            CeSettingOptions.NormalizeDurationMinutes(value));
     }
 
     public int CompetitionDurationMinutes
@@ -380,7 +445,42 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         "etRST",
         StringComparison.Ordinal);
 
-    public int CallEntryColumnSpan => UsesRstEntry ? 1 : 2;
+    public ContestEntryPresentation EntryPresentation =>
+        ContestEntryPresentation.For(ContestCatalog.Get(SelectedContest.Id));
+
+    public int CallEntryColumnSpan => HasSecondaryEntry ? 1 : 2;
+
+    public string PrimaryEntryLabel => EntryPresentation.Fields[0].Label;
+
+    public EntryFocusTarget PrimaryEntryTarget => EntryPresentation.Fields[0].Target;
+
+    public string PrimaryEntry
+    {
+        get => GetEntry(PrimaryEntryTarget);
+        set => SetEntry(PrimaryEntryTarget, value);
+    }
+
+    public bool HasSecondaryEntry => EntryPresentation.Fields.Count > 1;
+
+    public string SecondaryEntryLabel => HasSecondaryEntry
+        ? EntryPresentation.Fields[1].Label
+        : string.Empty;
+
+    public EntryFocusTarget SecondaryEntryTarget => HasSecondaryEntry
+        ? EntryPresentation.Fields[1].Target
+        : EntryFocusTarget.Exchange2;
+
+    public string SecondaryEntry
+    {
+        get => HasSecondaryEntry ? GetEntry(SecondaryEntryTarget) : string.Empty;
+        set
+        {
+            if (HasSecondaryEntry)
+            {
+                SetEntry(SecondaryEntryTarget, value);
+            }
+        }
+    }
 
     public string QsoRstLabel => UsesRstEntry ? "RST" : string.Empty;
 
@@ -464,19 +564,19 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     public string RstEntry
     {
         get => _rstEntry;
-        set => SetField(ref _rstEntry, value);
+        set => SetEntryValue(ref _rstEntry, value, EntryFocusTarget.Rst);
     }
 
     public string Exchange1Entry
     {
         get => _exchange1Entry;
-        set => SetField(ref _exchange1Entry, value);
+        set => SetEntryValue(ref _exchange1Entry, value, EntryFocusTarget.Exchange1);
     }
 
     public string Exchange2Entry
     {
         get => _exchange2Entry;
-        set => SetField(ref _exchange2Entry, value);
+        set => SetEntryValue(ref _exchange2Entry, value, EntryFocusTarget.Exchange2);
     }
 
     public string StationCall
@@ -523,13 +623,17 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     public int PitchHz
     {
         get => _pitchHz;
-        set => SetField(ref _pitchHz, Math.Clamp(value, 300, 900));
+        set => SetField(
+            ref _pitchHz,
+            CeSettingOptions.NormalizePitchHz(value));
     }
 
     public int BandwidthHz
     {
         get => _bandwidthHz;
-        set => SetField(ref _bandwidthHz, Math.Clamp(value, 100, 600));
+        set => SetField(
+            ref _bandwidthHz,
+            CeSettingOptions.NormalizeBandwidthHz(value));
     }
 
     public int RitOffsetHz
@@ -547,14 +651,15 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     public double MonitorLevel
     {
         get => _monitorLevel;
-        set => SetField(ref _monitorLevel, Math.Clamp(value, -60d, 0d));
+        set => SetField(
+            ref _monitorLevel,
+            CeSettingOptions.NormalizeMonitorLevelDb(value));
     }
 
     public async Task SetMonitorLevelAsync(double requestedLevelDb)
     {
-        double requested = Math.Round(
-            Math.Clamp(requestedLevelDb, -60d, 0d),
-            MidpointRounding.AwayFromZero);
+        double requested = CeSettingOptions.NormalizeMonitorLevelDb(
+            requestedLevelDb);
         MonitorLevel = requested;
         if (_sessionState is not (SessionState.Running or SessionState.Paused))
         {
@@ -612,13 +717,17 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     public int ReceiveSpeedBelowWpm
     {
         get => _receiveSpeedBelowWpm;
-        set => SetField(ref _receiveSpeedBelowWpm, Math.Clamp(value, 0, 10));
+        set => SetField(
+            ref _receiveSpeedBelowWpm,
+            CeSettingOptions.NormalizeReceiveSpeedOffset(value));
     }
 
     public int ReceiveSpeedAboveWpm
     {
         get => _receiveSpeedAboveWpm;
-        set => SetField(ref _receiveSpeedAboveWpm, Math.Clamp(value, 0, 10));
+        set => SetField(
+            ref _receiveSpeedAboveWpm,
+            CeSettingOptions.NormalizeReceiveSpeedOffset(value));
     }
 
     public int CustomSerialNumberMinimum
@@ -886,6 +995,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     public AsyncCommand BandwidthUpCommand { get; }
 
     public AsyncCommand BandwidthDownCommand { get; }
+
+    public AsyncCommand ToggleContinuousActivityCommand { get; }
 
     public AsyncCommand SpeedUpCommand { get; }
 
@@ -1388,6 +1499,23 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         await RefreshAsync();
     }
 
+    private async Task ToggleContinuousActivityAsync()
+    {
+        bool continuous = !_continuousActivity;
+        CommandResult result = await ExecuteAsync(
+            new SetCallerActivityCommand(
+                RequestId.New(),
+                _sessionId!.Value,
+                DesktopClientId,
+                Continuous: continuous));
+        Status = result.Accepted
+            ? continuous
+                ? "Continuous pile-up activity enabled."
+                : "Continuous pile-up activity disabled."
+            : result.Message ?? "Caller activity adjustment was rejected.";
+        await RefreshAsync();
+    }
+
     private Task AdjustSpeedUpAsync()
     {
         int delta = SelectedRunMode.Id.Value == "rmHst"
@@ -1582,6 +1710,53 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         OnPropertyChanged(nameof(HasCallsignInformation));
     }
 
+    private string GetEntry(EntryFocusTarget target) => target switch
+    {
+        EntryFocusTarget.Rst => RstEntry,
+        EntryFocusTarget.Exchange1 => Exchange1Entry,
+        EntryFocusTarget.Exchange2 => Exchange2Entry,
+        _ => throw new ArgumentOutOfRangeException(nameof(target), target, null),
+    };
+
+    private void SetEntry(EntryFocusTarget target, string value)
+    {
+        switch (target)
+        {
+            case EntryFocusTarget.Rst:
+                RstEntry = value;
+                break;
+            case EntryFocusTarget.Exchange1:
+                Exchange1Entry = value;
+                break;
+            case EntryFocusTarget.Exchange2:
+                Exchange2Entry = value;
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(target), target, null);
+        }
+    }
+
+    private void SetEntryValue(
+        ref string field,
+        string value,
+        EntryFocusTarget target)
+    {
+        if (!SetField(ref field, value))
+        {
+            return;
+        }
+
+        if (PrimaryEntryTarget == target)
+        {
+            OnPropertyChanged(nameof(PrimaryEntry));
+        }
+
+        if (HasSecondaryEntry && SecondaryEntryTarget == target)
+        {
+            OnPropertyChanged(nameof(SecondaryEntry));
+        }
+    }
+
     private async Task PauseAsync()
     {
         CommandResult result = await ExecuteAsync(
@@ -1623,6 +1798,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     private async Task ShowScoreAsync()
     {
         await RefreshResultSummaryAsync(recordHighScore: false);
+        await RefreshQsoLogAsync();
         ShowScoreRequested?.Invoke(
             this,
             new ScoreSummaryEventArgs(
@@ -1631,7 +1807,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
                 QsoRatePerHour,
                 HighScore,
                 ContestName,
-                Elapsed));
+                Elapsed,
+                QsoLog.ToArray()));
     }
 
     private bool CanExportResult() =>
@@ -1906,6 +2083,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
             CultureInfo.InvariantCulture);
         LastCaller = snapshot.LastCaller ?? "Waiting";
         _activeStations = snapshot.ActiveStations ?? [];
+        _continuousActivity = snapshot.ContinuousActivity;
         CallerState = FormatOperatorState(snapshot.ActiveOperatorState);
         ActiveCallerCount = snapshot.ActiveStations?.Count ?? 0;
         LastSent = snapshot.LastOperatorMessage ?? "None";
@@ -1969,6 +2147,15 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
                 + $"{record.Continent} | CQ {record.CqZones} | {radio}")
             : $"{station.Callsign} | {radio}";
     }
+
+    private string FormatCallsignInformation(string callsign) =>
+        _dxccDatabase.TryFind(callsign, out DxccRecord? record)
+        && record is not null
+            ? string.Create(
+                CultureInfo.InvariantCulture,
+                $"{callsign} | {record.Entity} | {record.Continent} | "
+                + $"CQ {record.CqZones}")
+            : callsign;
 
     private void QueueSnapshot(SessionSnapshot snapshot)
     {
@@ -2059,6 +2246,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
             () =>
             {
                 QsoLog.Clear();
+                SelectedQso = null;
                 foreach (Qso qso in qsos.Reverse())
                 {
                     QsoLog.Add(
@@ -2075,7 +2263,12 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
                             qso.Points,
                             qso.IsDuplicate,
                             qso.AwaitingStationConfirmation,
-                            qso.ErrorText));
+                            qso.ErrorText,
+                            qso.ExchangeError,
+                            qso.Exchange1Error,
+                            qso.Exchange1SecondaryError,
+                            qso.Exchange2Error,
+                            qso.Exchange2SecondaryError));
                 }
             });
         return qsos.Count == 0 ? null : qsos[qsos.Count - 1];
@@ -2119,6 +2312,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         await _client.CloseSessionAsync(sessionId, _lifetime.Token);
         _sessionId = null;
         QsoLog.Clear();
+        SelectedQso = null;
         RaiseCommandStateChanged();
     }
 
@@ -2164,6 +2358,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
             RitDownCommand,
             BandwidthUpCommand,
             BandwidthDownCommand,
+            ToggleContinuousActivityCommand,
             SpeedUpCommand,
             SpeedDownCommand,
             RecoverAudioCommand,

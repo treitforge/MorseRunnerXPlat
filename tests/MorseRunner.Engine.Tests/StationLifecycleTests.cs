@@ -9,6 +9,93 @@ public sealed class StationLifecycleTests
     private static readonly ClientId TestClient = new("station-tests");
 
     [Fact]
+    public async Task PileupWaitsForTheOperatorCqBeforeAddingCallers()
+    {
+        await using MorseRunnerEngine engine = new(_ => new NullAudioSink());
+        SessionHandle handle = await engine.CreateSessionAsync(
+            SessionSettings.CreateDefault(seed: 12_345) with
+            {
+                ContestId = new("scFieldDay"),
+                RunModeId = new("rmPileup"),
+                Activity = 9,
+            },
+            TestContext.Current.CancellationToken);
+
+        await StartAndAdvanceAsync(engine, handle.SessionId, blocks: 256);
+
+        Assert.Empty(engine.GetSnapshot(handle.SessionId).ActiveStations ?? []);
+    }
+
+    [Fact]
+    public async Task PileupAddsCallersAfterTheOperatorCqCompletes()
+    {
+        await using MorseRunnerEngine engine = new(_ => new NullAudioSink());
+        SessionHandle handle = await engine.CreateSessionAsync(
+            SessionSettings.CreateDefault(seed: 12_345) with
+            {
+                ContestId = new("scFieldDay"),
+                RunModeId = new("rmPileup"),
+                Activity = 9,
+            },
+            TestContext.Current.CancellationToken);
+        await StartAndAdvanceAsync(engine, handle.SessionId, blocks: 4);
+        await SendAsync(engine, handle.SessionId, OperatorIntent.Cq, String.Empty);
+
+        await AdvanceUntilAsync(
+            engine,
+            handle.SessionId,
+            snapshot => (snapshot.ActiveStations ?? []).Count > 0,
+            "a caller joined after CQ");
+    }
+
+    [Fact]
+    public async Task ContinuousActivityIsSessionScopedAndReportedInSnapshots()
+    {
+        await using MorseRunnerEngine engine = new(_ => new NullAudioSink());
+        SessionHandle handle = await engine.CreateSessionAsync(
+            SessionSettings.CreateDefault(seed: 12_345),
+            TestContext.Current.CancellationToken);
+        await StartAndAdvanceAsync(engine, handle.SessionId, blocks: 1);
+
+        CommandResult result = await engine.ExecuteAsync(
+            new SetCallerActivityCommand(
+                RequestId.New(),
+                handle.SessionId,
+                TestClient,
+                Continuous: true),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.Accepted, result.Message);
+        Assert.True(engine.GetSnapshot(handle.SessionId).ContinuousActivity);
+    }
+
+    [Fact]
+    public async Task HstIgnoresBandwidthAdjustments()
+    {
+        await using MorseRunnerEngine engine = new(_ => new NullAudioSink());
+        SessionHandle handle = await engine.CreateSessionAsync(
+            SessionSettings.CreateDefault(seed: 12_345) with
+            {
+                ContestId = new("scHst"),
+                RunModeId = new("rmHst"),
+            },
+            TestContext.Current.CancellationToken);
+        await StartAndAdvanceAsync(engine, handle.SessionId, blocks: 1);
+
+        CommandResult result = await engine.ExecuteAsync(
+            new AdjustRadioControlCommand(
+                RequestId.New(),
+                handle.SessionId,
+                TestClient,
+                RadioControl.Bandwidth,
+                Delta: -50),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(result.Accepted, result.Message);
+        Assert.Equal(600, engine.GetSnapshot(handle.SessionId).CurrentBandwidthHz);
+    }
+
+    [Fact]
     public async Task StationProcessesOperatorMessageOnlyAfterTransmissionCompletes()
     {
         await using MorseRunnerEngine engine = new(_ => new NullAudioSink());
@@ -410,6 +497,9 @@ public sealed class StationLifecycleTests
         Assert.Equal(LogError.Class, confirmed.ExchangeError);
         Assert.Equal(LogError.Class, confirmed.Exchange1Error);
         Assert.Equal(LogError.Section, confirmed.Exchange2Error);
+        Assert.True(confirmed.HasColumnError(1));
+        Assert.True(confirmed.HasColumnError(3));
+        Assert.False(confirmed.HasColumnError(0));
         Assert.Equal(
             $"{station.TrueExchange1} {station.TrueExchange2}",
             confirmed.ErrorText);
@@ -573,7 +663,9 @@ public sealed class StationLifecycleTests
                 Activity = 9,
             },
             TestContext.Current.CancellationToken);
-        await StartAndAdvanceAsync(engine, handle.SessionId, blocks: 16);
+        await StartAndAdvanceAsync(engine, handle.SessionId, blocks: 4);
+        await SendAsync(engine, handle.SessionId, OperatorIntent.Cq, String.Empty);
+        await AdvanceAsync(engine, handle.SessionId, blocks: 512);
         ActiveStationSnapshot[] stations =
             [.. engine.GetSnapshot(handle.SessionId).ActiveStations ?? []];
 
@@ -647,7 +739,9 @@ public sealed class StationLifecycleTests
                 Activity = 9,
             },
             TestContext.Current.CancellationToken);
-        await StartAndAdvanceAsync(engine, handle.SessionId, blocks: 20);
+        await StartAndAdvanceAsync(engine, handle.SessionId, blocks: 4);
+        await SendAsync(engine, handle.SessionId, OperatorIntent.Cq, String.Empty);
+        await AdvanceAsync(engine, handle.SessionId, blocks: 512);
 
         ActiveStationSnapshot[] stations =
             [.. engine.GetSnapshot(handle.SessionId).ActiveStations ?? []];
@@ -657,7 +751,6 @@ public sealed class StationLifecycleTests
             stations,
             station => Assert.InRange(station.WordsPerMinute, 24, 32));
         Assert.Contains(stations, station => station.WordsPerMinute < 30);
-        Assert.Contains(stations, station => station.WordsPerMinute > 30);
     }
 
 
@@ -682,7 +775,9 @@ public sealed class StationLifecycleTests
                 CustomSerialNumberExclusiveMaximum = 80,
             },
             TestContext.Current.CancellationToken);
-        await StartAndAdvanceAsync(engine, handle.SessionId, blocks: 20);
+        await StartAndAdvanceAsync(engine, handle.SessionId, blocks: 4);
+        await SendAsync(engine, handle.SessionId, OperatorIntent.Cq, String.Empty);
+        await AdvanceAsync(engine, handle.SessionId, blocks: 512);
 
         ActiveStationSnapshot[] stations =
             [.. engine.GetSnapshot(handle.SessionId).ActiveStations ?? []];

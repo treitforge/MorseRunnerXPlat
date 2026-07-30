@@ -53,8 +53,48 @@ public sealed class MainWindowViewModelTests
             contest => contest.Id.Value == "scFieldDay");
 
         Assert.False(viewModel.UsesRstEntry);
-        Assert.Equal(2, viewModel.CallEntryColumnSpan);
+        Assert.Equal(1, viewModel.CallEntryColumnSpan);
         Assert.Empty(viewModel.RstEntry);
+    }
+
+    [Theory]
+    [InlineData("scFieldDay", "Class", EntryFocusTarget.Exchange1, "Section", EntryFocusTarget.Exchange2)]
+    [InlineData("scIaruHf", "RST", EntryFocusTarget.Rst, "Exch", EntryFocusTarget.Exchange2)]
+    [InlineData("scCwt", "Name", EntryFocusTarget.Exchange1, "Exch", EntryFocusTarget.Exchange2)]
+    [InlineData("scWpx", "RST", EntryFocusTarget.Rst, "Nr.", EntryFocusTarget.Exchange1)]
+    public async Task EntryFormUsesCeContestSpecificLabelsAndTargets(
+        string contestId,
+        string primaryLabel,
+        EntryFocusTarget primaryTarget,
+        string secondaryLabel,
+        EntryFocusTarget secondaryTarget)
+    {
+        await using var viewModel = new MainWindowViewModel(
+            InProcessMorseRunnerClient.CreateDefault());
+        viewModel.SelectedContest = Assert.Single(
+            viewModel.Contests,
+            contest => contest.Id.Value == contestId);
+
+        Assert.Equal(primaryLabel, viewModel.PrimaryEntryLabel);
+        Assert.Equal(primaryTarget, viewModel.PrimaryEntryTarget);
+        Assert.True(viewModel.HasSecondaryEntry);
+        Assert.Equal(secondaryLabel, viewModel.SecondaryEntryLabel);
+        Assert.Equal(secondaryTarget, viewModel.SecondaryEntryTarget);
+    }
+
+    [Fact]
+    public async Task SweepstakesUsesCeSingleCombinedExchangeEntry()
+    {
+        await using var viewModel = new MainWindowViewModel(
+            InProcessMorseRunnerClient.CreateDefault());
+        viewModel.SelectedContest = Assert.Single(
+            viewModel.Contests,
+            contest => contest.Id.Value == "scArrlSS");
+
+        Assert.Equal("Nr Prec CK Sect", viewModel.PrimaryEntryLabel);
+        Assert.Equal(EntryFocusTarget.Exchange2, viewModel.PrimaryEntryTarget);
+        Assert.False(viewModel.HasSecondaryEntry);
+        Assert.Equal(2, viewModel.CallEntryColumnSpan);
     }
 
     [Fact]
@@ -89,6 +129,65 @@ public sealed class MainWindowViewModelTests
             ErrorText: "2C STX");
 
         Assert.Equal("2C STX", entry.Result);
+    }
+
+    [Fact]
+    public void ConfirmedQsoExposesEveryIncorrectLogCell()
+    {
+        var entry = new QsoLogEntryViewModel(
+            "00:00:00",
+            "WA5FRF",
+            "599",
+            "1A",
+            "WWA",
+            0,
+            IsDuplicate: false,
+            AwaitingStationConfirmation: false,
+            ErrorText: "2A STX",
+            ExchangeError: LogError.Call,
+            Exchange1Error: LogError.Rst,
+            Exchange2Error: LogError.Section);
+
+        Assert.True(entry.HasCallError);
+        Assert.True(entry.HasRstError);
+        Assert.False(entry.HasExchange1Error);
+        Assert.True(entry.HasExchange2Error);
+        Assert.True(entry.HasCorrection);
+    }
+
+    [Fact]
+    public async Task ContinuousActivityShortcutCommandUsesTheSharedSessionState()
+    {
+        await using var viewModel = new MainWindowViewModel(
+            InProcessMorseRunnerClient.CreateDefault());
+        await viewModel.StartCommand.ExecuteAsync(null);
+
+        await viewModel.ToggleContinuousActivityCommand.ExecuteAsync(null);
+
+        Assert.Contains(
+            "Continuous pile-up activity enabled.",
+            viewModel.Status,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SelectingLoggedQsoShowsItsCallsignInformation()
+    {
+        await using var viewModel = new MainWindowViewModel(
+            InProcessMorseRunnerClient.CreateDefault());
+        viewModel.SelectedQso = new(
+            "00:00:00",
+            "K1ABC",
+            "599",
+            "001",
+            string.Empty,
+            1,
+            IsDuplicate: false,
+            AwaitingStationConfirmation: false,
+            ErrorText: string.Empty);
+
+        Assert.True(viewModel.HasCallsignInformation);
+        Assert.Contains("K1ABC", viewModel.CallsignInformation, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -316,7 +415,17 @@ public sealed class MainWindowViewModelTests
         await viewModel.AdvanceCommand.ExecuteAsync(null);
 
         Assert.Equal(8, viewModel.SimulationBlock);
-        Assert.Equal(1, viewModel.ActiveCallerCount);
+        Assert.Equal(0, viewModel.ActiveCallerCount);
+
+        await viewModel.SendCqCommand.ExecuteAsync(null);
+        for (int index = 0;
+             index < 128 && viewModel.ActiveCallerCount == 0;
+             index++)
+        {
+            await viewModel.AdvanceCommand.ExecuteAsync(null);
+        }
+
+        Assert.True(viewModel.ActiveCallerCount > 0);
         Assert.Equal("Calling", viewModel.CallerState);
         Assert.False(viewModel.HasCallsignInformation);
         viewModel.CallEntry = viewModel.LastCaller;
@@ -725,18 +834,32 @@ public sealed class MainWindowViewModelTests
     }
 
     [Fact]
-    public async Task DurationAcceptsEveryCeMinuteAndClampsToCeRange()
+    public async Task OperatorSettingsUseCeSelectableValues()
     {
         await using var viewModel = new MainWindowViewModel(
             InProcessMorseRunnerClient.CreateDefault());
 
         Assert.Equal(30, viewModel.DurationMinutes);
         viewModel.DurationMinutes = 17;
-        Assert.Equal(17, viewModel.DurationMinutes);
+        Assert.Equal(15, viewModel.DurationMinutes);
         viewModel.DurationMinutes = 0;
-        Assert.Equal(1, viewModel.DurationMinutes);
+        Assert.Equal(5, viewModel.DurationMinutes);
         viewModel.DurationMinutes = 241;
-        Assert.Equal(240, viewModel.DurationMinutes);
+        Assert.Equal(120, viewModel.DurationMinutes);
+        viewModel.PitchHz = 775;
+        viewModel.BandwidthHz = 525;
+        viewModel.MonitorLevel = -30;
+        viewModel.ReceiveSpeedBelowWpm = 3;
+        viewModel.ReceiveSpeedAboveWpm = 9;
+
+        Assert.Equal(750, viewModel.PitchHz);
+        Assert.Equal(500, viewModel.BandwidthHz);
+        Assert.Equal(-40d, viewModel.MonitorLevel);
+        Assert.Equal(2, viewModel.ReceiveSpeedBelowWpm);
+        Assert.Equal(8, viewModel.ReceiveSpeedAboveWpm);
+        Assert.Equal(
+            [5, 10, 15, 30, 60, 90, 120],
+            viewModel.DurationOptions);
     }
 
     [Fact]
@@ -791,7 +914,7 @@ public sealed class MainWindowViewModelTests
             Assert.True(second.Qsb);
             Assert.Equal(first.Contests[6].Id, second.SelectedContest.Id);
             Assert.Equal("ALICE 123", second.OperatorExchange);
-            Assert.Equal(17, second.DurationMinutes);
+            Assert.Equal(15, second.DurationMinutes);
             Assert.Equal(23, second.CompetitionDurationMinutes);
         }
         finally
