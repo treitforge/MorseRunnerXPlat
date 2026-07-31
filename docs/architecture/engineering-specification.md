@@ -28,7 +28,7 @@ The Domain, DSP, and Engine projects must not reference Avalonia, gRPC, generate
 - Pile-up and WPX sessions start with no callers. Caller arrivals are scheduled when the operator finishes CQ, TU, or their own call, using the session seed and CE-style activity rules. `Ctrl+U` enables continuous activity for the current session only, causing a caller to be added when an otherwise empty response cycle would not produce one.
 - HST fixes receiver bandwidth at 600 Hz. Bandwidth adjustment commands are accepted as no-ops while HST is running.
 - QSO logging associates truth data only with a completed station that is an exact match or the highest-confidence acceptable near-match for the entered callsign. Ties choose the newest caller. An unrelated completed station remains active and cannot turn a new log entry into a callsign error.
-- A newly logged QSO with an eligible live station is provisionally awaiting station confirmation, including when the operator logs before sending `TU`. The desktop log leaves its error result blank during this state. After the matching station finishes copying a later `TU` and reaches `Done`, the engine updates that same QSO with its truth data, final error, score, and station removal. A QSO with no eligible station remains `NIL`.
+- A newly logged QSO with an eligible live station is provisionally awaiting station confirmation, including when the operator logs before sending `TU`. The desktop and terminal logs leave its error result blank during this state. After the matching station finishes copying a later `TU` and reaches `Done`, the engine updates that same QSO with its truth data, final error, score, and station removal. A QSO with no eligible station remains `NIL`.
 
 ## Real-time audio
 
