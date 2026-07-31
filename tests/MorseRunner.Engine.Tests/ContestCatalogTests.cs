@@ -49,6 +49,59 @@ public sealed class ContestCatalogTests
             ContestCatalog.All.Select(Format));
     }
 
+    [Theory]
+    [InlineData("scFieldDay", EntryFocusTarget.Exchange2, 'O', "rmPileup", 'O')]
+    [InlineData("scFieldDay", EntryFocusTarget.Exchange2, 't', "rmPileup", 'T')]
+    [InlineData("scCQWW", EntryFocusTarget.Exchange2, 'O', "rmPileup", '0')]
+    [InlineData("scCQWW", EntryFocusTarget.Exchange2, 'N', "rmPileup", '9')]
+    [InlineData("scWpx", EntryFocusTarget.Exchange1, 'T', "rmPileup", '0')]
+    [InlineData("scHst", EntryFocusTarget.Exchange1, 'T', "rmHst", '\0')]
+    [InlineData("scCwt", EntryFocusTarget.Exchange1, '7', "rmPileup", '\0')]
+    [InlineData("scAllJa", EntryFocusTarget.Exchange2, 'H', "rmPileup", 'H')]
+    [InlineData("scAllJa", EntryFocusTarget.Exchange2, 'O', "rmPileup", '\0')]
+    [InlineData("scArrlSS", EntryFocusTarget.Exchange2, ' ', "rmPileup", ' ')]
+    public void ReceivedEntryInputUsesTheCeRuleForTheActiveContestField(
+        string contestId,
+        EntryFocusTarget target,
+        char input,
+        string runMode,
+        char expected)
+    {
+        bool accepted = ContestEntryPresentation.TryNormalizeReceivedInput(
+            ContestCatalog.Get(new(contestId)),
+            new(runMode),
+            target,
+            input,
+            out char normalized);
+
+        Assert.Equal(expected != '\0', accepted);
+        if (accepted)
+        {
+            Assert.Equal(expected, normalized);
+        }
+    }
+
+    [Theory]
+    [InlineData("scFieldDay", EntryFocusTarget.Call, 12)]
+    [InlineData("scFieldDay", EntryFocusTarget.Exchange1, 3)]
+    [InlineData("scFieldDay", EntryFocusTarget.Exchange2, 3)]
+    [InlineData("scWpx", EntryFocusTarget.Rst, 3)]
+    [InlineData("scWpx", EntryFocusTarget.Exchange1, 4)]
+    [InlineData("scAllJa", EntryFocusTarget.Exchange2, 4)]
+    [InlineData("scAcag", EntryFocusTarget.Exchange2, 7)]
+    [InlineData("scArrlSS", EntryFocusTarget.Exchange2, 32)]
+    public void ReceivedEntryPresentationUsesCeFieldLengths(
+        string contestId,
+        EntryFocusTarget target,
+        int expected)
+    {
+        Assert.Equal(
+            expected,
+            ContestEntryPresentation.GetMaximumLength(
+                ContestCatalog.Get(new(contestId)),
+                target));
+    }
+
     private static string Format(ContestDefinition definition)
     {
         return String.Join(

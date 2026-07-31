@@ -1400,42 +1400,45 @@ public sealed class TuiApplication : IDisposable
 
     private void InsertCharacter(char character)
     {
-        character = Char.ToUpperInvariant(character);
-        string current = State.Fields[State.ActiveField];
-        if (current.Length >= 18)
+        EntryFocusTarget target = (EntryFocusTarget)State.ActiveField;
+        string current = target == EntryFocusTarget.Rst && State.Rst == "5NN"
+            ? string.Empty
+            : State.Fields[State.ActiveField];
+        int maximumLength = ContestEntryPresentation.GetMaximumLength(
+            State.Contest,
+            target);
+        if (maximumLength == 0 || current.Length >= maximumLength)
         {
             return;
         }
 
-        switch (State.ActiveField)
+        if (!ContestEntryPresentation.TryNormalizeReceivedInput(
+                State.Contest,
+                State.RunMode,
+                target,
+                character,
+                out char normalized))
         {
-            case 0 when Char.IsAsciiLetterOrDigit(character)
-                || character is '/' or '?':
-                State.Call += character;
+            return;
+        }
+
+        switch (target)
+        {
+            case EntryFocusTarget.Call:
+                State.Call += normalized;
                 break;
-            case 1:
+            case EntryFocusTarget.Rst:
                 if (State.Rst == "5NN")
                 {
                     State.Rst = string.Empty;
                 }
-                character = character switch
-                {
-                    'A' => '1',
-                    'E' => '5',
-                    'N' => '9',
-                    _ => character,
-                };
-                if (Char.IsAsciiDigit(character))
-                {
-                    State.Rst += character;
-                }
+                State.Rst += normalized;
                 break;
-            case 2 when Char.IsAsciiLetterOrDigit(character):
-                State.Exchange1 += character;
+            case EntryFocusTarget.Exchange1:
+                State.Exchange1 += normalized;
                 break;
-            case 3 when Char.IsAsciiLetterOrDigit(character)
-                || character is '/' or ' ':
-                State.Exchange2 += character;
+            case EntryFocusTarget.Exchange2:
+                State.Exchange2 += normalized;
                 break;
         }
     }

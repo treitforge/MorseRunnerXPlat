@@ -457,6 +457,7 @@
                   AutomationProperties.Name="Received callsign"
                   Classes="entry"
                   GotFocus="EntryGotFocus"
+                  MaxLength="12"
                   TextInput="CallTextInput"
                   Text="{Binding CallEntry}" />
               </StackPanel>
@@ -467,6 +468,7 @@
                   AutomationProperties.Name="Received primary exchange"
                   Classes="entry"
                   GotFocus="EntryGotFocus"
+                  MaxLength="{Binding PrimaryEntryMaximumLength}"
                   TextInput="PrimaryEntryTextInput"
                   Text="{Binding PrimaryEntry}" />
               </StackPanel>
@@ -477,6 +479,7 @@
                     AutomationProperties.Name="Received secondary exchange"
                     Classes="entry"
                     GotFocus="EntryGotFocus"
+                    MaxLength="{Binding SecondaryEntryMaximumLength}"
                     TextInput="SecondaryEntryTextInput"
                     Text="{Binding SecondaryEntry}" />
               </StackPanel>

@@ -379,10 +379,12 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
                 OnPropertyChanged(nameof(CallEntryColumnSpan));
                 OnPropertyChanged(nameof(PrimaryEntryLabel));
                 OnPropertyChanged(nameof(PrimaryEntryTarget));
+                OnPropertyChanged(nameof(PrimaryEntryMaximumLength));
                 OnPropertyChanged(nameof(PrimaryEntry));
                 OnPropertyChanged(nameof(HasSecondaryEntry));
                 OnPropertyChanged(nameof(SecondaryEntryLabel));
                 OnPropertyChanged(nameof(SecondaryEntryTarget));
+                OnPropertyChanged(nameof(SecondaryEntryMaximumLength));
                 OnPropertyChanged(nameof(SecondaryEntry));
                 OnPropertyChanged(nameof(QsoRstLabel));
                 OnPropertyChanged(nameof(QsoExchange1Label));
@@ -454,6 +456,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
 
     public EntryFocusTarget PrimaryEntryTarget => EntryPresentation.Fields[0].Target;
 
+    public int PrimaryEntryMaximumLength =>
+        EntryPresentation.Fields[0].MaximumLength;
+
     public string PrimaryEntry
     {
         get => GetEntry(PrimaryEntryTarget);
@@ -469,6 +474,10 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     public EntryFocusTarget SecondaryEntryTarget => HasSecondaryEntry
         ? EntryPresentation.Fields[1].Target
         : EntryFocusTarget.Exchange2;
+
+    public int SecondaryEntryMaximumLength => HasSecondaryEntry
+        ? EntryPresentation.Fields[1].MaximumLength
+        : 0;
 
     public string SecondaryEntry
     {

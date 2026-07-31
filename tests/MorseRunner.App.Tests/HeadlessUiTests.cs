@@ -83,6 +83,13 @@ public sealed class HeadlessUiTests
         Assert.NotNull(window.FindControl<ComboBox>("ReceiveAboveInput"));
         Assert.NotNull(
             window.FindControl<ComboBox>("AudioOutputDeviceSelector"));
+        Assert.Equal(12, callEntry.MaxLength);
+        Assert.Equal(
+            3,
+            window.FindControl<TextBox>("PrimaryEntryBox")?.MaxLength);
+        Assert.Equal(
+            4,
+            window.FindControl<TextBox>("SecondaryEntryBox")?.MaxLength);
         Assert.True(window.Bounds.Width >= window.MinWidth);
         Assert.True(window.Bounds.Height >= window.MinHeight);
 

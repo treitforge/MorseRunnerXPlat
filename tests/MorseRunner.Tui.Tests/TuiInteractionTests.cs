@@ -197,6 +197,21 @@ public sealed class TuiInteractionTests
     }
 
     [Fact]
+    public async Task RstEntryReplacesItsCeDefaultBeforeApplyingTheFieldLimit()
+    {
+        await using InProcessMorseRunnerClient client =
+            InProcessMorseRunnerClient.CreateDefault();
+        using var application = new TuiApplication(client, isHosted: false);
+        application.State.ActiveField = (int)EntryFocusTarget.Rst;
+
+        await application.HandleAsync(
+            new(TuiActionKind.InsertCharacter, '5'),
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal("5", application.State.Rst);
+    }
+
+    [Fact]
     public async Task RitUpUsesCeDefaultFiftyHertzStep()
     {
         await using InProcessMorseRunnerClient client =

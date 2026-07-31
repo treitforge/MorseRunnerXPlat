@@ -309,91 +309,48 @@ public sealed partial class MainWindow : Window
             character => char.ToUpperInvariant(character));
     }
 
-    private void RstTextInput(object? sender, TextInputEventArgs args)
-    {
-        FilterTextInput(
-            sender,
-            args,
-            char.IsAsciiDigit,
-            character => char.ToUpperInvariant(character) switch
-            {
-                'A' => '1',
-                'E' => '5',
-                'N' => '9',
-                char value => value,
-            });
-    }
-
-    private void Exchange1TextInput(object? sender, TextInputEventArgs args)
-    {
-        FilterTextInput(
-            sender,
-            args,
-            character => char.IsAsciiLetterOrDigit(character),
-            char.ToUpperInvariant);
-    }
-
-    private void Exchange2TextInput(object? sender, TextInputEventArgs args)
-    {
-        FilterTextInput(
-            sender,
-            args,
-            character => char.IsAsciiLetterOrDigit(character)
-                || character is '/' or ' ',
-            character => char.ToUpperInvariant(character) switch
-            {
-                'A' => '1',
-                'N' => '9',
-                'O' or 'T' => '0',
-                char value => value,
-            });
-    }
-
     private void PrimaryEntryTextInput(object? sender, TextInputEventArgs args) =>
         FilterExchangeTextInput(sender, args, ViewModel.PrimaryEntryTarget);
 
     private void SecondaryEntryTextInput(object? sender, TextInputEventArgs args) =>
         FilterExchangeTextInput(sender, args, ViewModel.SecondaryEntryTarget);
 
-    private static void FilterExchangeTextInput(
+    private void FilterExchangeTextInput(
         object? sender,
         TextInputEventArgs args,
         EntryFocusTarget target)
     {
-        if (target == EntryFocusTarget.Rst)
+        if (sender is not TextBox textBox
+            || string.IsNullOrEmpty(args.Text)
+            || args.Text.Length != 1)
         {
-            FilterTextInput(
-                sender,
-                args,
-                char.IsAsciiDigit,
-                character => char.ToUpperInvariant(character) switch
-                {
-                    'A' => '1',
-                    'E' => '5',
-                    'N' => '9',
-                    char value => value,
-                });
             return;
         }
 
-        if (target == EntryFocusTarget.Exchange1)
+        ContestDefinition contest = ContestCatalog.Get(
+            ViewModel.SelectedContest.Id);
+        if (!ContestEntryPresentation.TryNormalizeReceivedInput(
+                contest,
+                ViewModel.SelectedRunMode.Id,
+                target,
+                args.Text[0],
+                out char value))
         {
-            FilterTextInput(sender, args, char.IsAsciiLetterOrDigit, char.ToUpperInvariant);
+            args.Handled = true;
             return;
         }
 
-        FilterTextInput(
-            sender,
-            args,
-            character => char.IsAsciiLetterOrDigit(character)
-                || character is '/' or ' ',
-            character => char.ToUpperInvariant(character) switch
-            {
-                'A' => '1',
-                'N' => '9',
-                'O' or 'T' => '0',
-                char value => value,
-            });
+        if (value == args.Text[0])
+        {
+            return;
+        }
+
+        int start = Math.Min(textBox.SelectionStart, textBox.SelectionEnd);
+        int end = Math.Max(textBox.SelectionStart, textBox.SelectionEnd);
+        string current = textBox.Text ?? string.Empty;
+        textBox.Text = current.Remove(start, end - start).Insert(start, value.ToString());
+        textBox.CaretIndex = start + 1;
+        args.Handled = true;
     }
 
     private static void FilterTextInput(
