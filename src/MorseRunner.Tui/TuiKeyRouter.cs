@@ -8,6 +8,13 @@ public static class TuiKeyRouter
         bool shift = key.Modifiers.HasFlag(ConsoleModifiers.Shift);
         bool alt = key.Modifiers.HasFlag(ConsoleModifiers.Alt);
 
+        // Some terminal hosts report Ctrl+S as its XOFF control character
+        // without preserving ConsoleModifiers.Control.
+        if (key.KeyChar == '\u0013')
+        {
+            return new(TuiActionKind.ToggleSettings);
+        }
+
         if (key.Key == ConsoleKey.Enter && (control || shift || alt))
         {
             return new(TuiActionKind.SaveQso);
@@ -55,6 +62,7 @@ public static class TuiKeyRouter
                 ConsoleKey.RightArrow => new(TuiActionKind.NextRunMode),
                 ConsoleKey.UpArrow => new(TuiActionKind.PreviousLoggedQso),
                 ConsoleKey.DownArrow => new(TuiActionKind.NextLoggedQso),
+                ConsoleKey.S => new(TuiActionKind.ToggleSettings),
                 ConsoleKey.W => new(TuiActionKind.Wipe),
                 ConsoleKey.F9 => new(TuiActionKind.SpeedDown),
                 ConsoleKey.F10 => new(TuiActionKind.SpeedUp),

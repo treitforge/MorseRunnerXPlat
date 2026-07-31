@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Channels;
 using MorseRunner.Client;
@@ -37,7 +38,9 @@ public sealed class TuiApplication : IDisposable
     private int _lastFrameWidth;
     private int _lastFrameHeight;
     private long _lastRenderTimestamp;
+    private long _ignoreControlSInputUntilTimestamp;
     private int _wpmStepRate = 2;
+    private bool _controlSFallbackWasDown;
     private bool _quit;
     private volatile bool _dirty = true;
 
@@ -157,16 +160,32 @@ public sealed class TuiApplication : IDisposable
                     _dirty = false;
                 }
 
-                if (Console.KeyAvailable)
+                if (TryCaptureControlS())
                 {
-                    ConsoleKeyInfo key = Console.ReadKey(intercept: true);
-                    await HandleAsync(TuiKeyRouter.Map(key), linked.Token);
+                    await HandleAsync(
+                        new(TuiActionKind.ToggleSettings),
+                        linked.Token);
                     Draw(capabilities);
                     _dirty = false;
                     continue;
                 }
 
-                await Task.Delay(25, linked.Token);
+                if (Console.KeyAvailable)
+                {
+                    ConsoleKeyInfo key = Console.ReadKey(intercept: true);
+                    TuiAction action = TuiKeyRouter.Map(key);
+                    if (ShouldSuppressControlSInput(key, action))
+                    {
+                        continue;
+                    }
+
+                    await HandleAsync(action, linked.Token);
+                    Draw(capabilities);
+                    _dirty = false;
+                    continue;
+                }
+
+                await Task.Delay(10, linked.Token);
             }
         }
         catch (OperationCanceledException) when (linked.IsCancellationRequested)
@@ -1416,13 +1435,7 @@ public sealed class TuiApplication : IDisposable
                 break;
             case 3 when Char.IsAsciiLetterOrDigit(character)
                 || character is '/' or ' ':
-                State.Exchange2 += character switch
-                {
-                    'A' => '1',
-                    'N' => '9',
-                    'O' or 'T' => '0',
-                    _ => character,
-                };
+                State.Exchange2 += character;
                 break;
         }
     }
@@ -1454,14 +1467,19 @@ public sealed class TuiApplication : IDisposable
             width,
             height,
             useColor: capabilities.UseColor);
+        (int Row, int Column)? cursor = TuiRenderer.GetInputCursor(
+            State,
+            width,
+            height);
         if (capabilities.UseAnsi)
         {
-            WriteAnsiFrame(frame, width, height);
+            WriteAnsiFrame(frame, width, height, cursor);
         }
         else
         {
             Console.Clear();
             Console.Write(frame);
+            PositionConsoleCursor(cursor);
             _lastFrameWidth = width;
             _lastFrameHeight = height;
         }
@@ -1469,7 +1487,11 @@ public sealed class TuiApplication : IDisposable
         _lastRenderTimestamp = Stopwatch.GetTimestamp();
     }
 
-    private void WriteAnsiFrame(string frame, int width, int height)
+    private void WriteAnsiFrame(
+        string frame,
+        int width,
+        int height,
+        (int Row, int Column)? cursor)
     {
         string[] lines = frame.Split(Environment.NewLine);
         bool fullRepaint = _lastFrameLines is null
@@ -1505,10 +1527,88 @@ public sealed class TuiApplication : IDisposable
         }
 
         output.Append("\u001b[?2026l");
+        if (cursor is (int cursorRow, int cursorColumn))
+        {
+            output.Append("\u001b[");
+            output.Append(cursorRow + 1);
+            output.Append(';');
+            output.Append(cursorColumn + 1);
+            output.Append("H\u001b[?25h");
+        }
+        else
+        {
+            output.Append("\u001b[?25l");
+        }
         Console.Write(output);
         _lastFrameLines = lines;
         _lastFrameWidth = width;
         _lastFrameHeight = height;
+    }
+
+    private static void PositionConsoleCursor(
+        (int Row, int Column)? cursor)
+    {
+        if (cursor is not (int row, int column))
+        {
+            return;
+        }
+
+        try
+        {
+            Console.SetCursorPosition(column, row);
+        }
+        catch (IOException)
+        {
+            // A redirected or resized legacy terminal can reject cursor moves.
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            // The next redraw will recompute coordinates for the new viewport.
+        }
+    }
+
+    private bool TryCaptureControlS()
+    {
+        bool isDown = WindowsKeyboardState.IsControlSPressed();
+        if (!isDown)
+        {
+            _controlSFallbackWasDown = false;
+            return false;
+        }
+
+        if (_controlSFallbackWasDown)
+        {
+            return false;
+        }
+
+        _controlSFallbackWasDown = true;
+        _ignoreControlSInputUntilTimestamp = Stopwatch.GetTimestamp()
+            + Stopwatch.Frequency;
+        return true;
+    }
+
+    private bool ShouldSuppressControlSInput(
+        ConsoleKeyInfo key,
+        TuiAction action)
+    {
+        bool isControlS = action.Kind == TuiActionKind.ToggleSettings
+            && (key.KeyChar == '\u0013'
+                || (key.Key == ConsoleKey.S
+                    && key.Modifiers.HasFlag(ConsoleModifiers.Control)));
+        if (!isControlS)
+        {
+            return false;
+        }
+
+        long timestamp = Stopwatch.GetTimestamp();
+        if (timestamp < _ignoreControlSInputUntilTimestamp)
+        {
+            return true;
+        }
+
+        _ignoreControlSInputUntilTimestamp = timestamp
+            + Stopwatch.Frequency;
+        return false;
     }
 
     private bool WindowSizeChanged(bool ansi)
@@ -1903,4 +2003,21 @@ public sealed class TuiApplication : IDisposable
             "rmHst" => "HST Competition",
             _ => runMode.Value,
         };
+
+    private static class WindowsKeyboardState
+    {
+        private const int VirtualKeyControl = 0x11;
+        private const int VirtualKeyS = 0x53;
+
+        public static bool IsControlSPressed() =>
+            OperatingSystem.IsWindows()
+            && IsKeyDown(VirtualKeyControl)
+            && IsKeyDown(VirtualKeyS);
+
+        private static bool IsKeyDown(int virtualKey) =>
+            (GetAsyncKeyState(virtualKey) & 0x8000) != 0;
+
+        [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int virtualKey);
+    }
 }

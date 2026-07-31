@@ -109,6 +109,8 @@ public sealed class TuiInteractionTests
     [InlineData(ConsoleKey.U, '\u0015', ConsoleModifiers.Control, TuiActionKind.ToggleContinuousActivity)]
     [InlineData(ConsoleKey.D2, '\0', ConsoleModifiers.Control, TuiActionKind.ToggleQsb)]
     [InlineData(ConsoleKey.S, '\u0013', ConsoleModifiers.Control, TuiActionKind.ToggleSettings)]
+    [InlineData(ConsoleKey.S, '\u0013', ConsoleModifiers.None, TuiActionKind.ToggleSettings)]
+    [InlineData(ConsoleKey.S, '\0', ConsoleModifiers.Alt, TuiActionKind.ToggleSettings)]
     [InlineData(ConsoleKey.T, '\u0014', ConsoleModifiers.Control, TuiActionKind.ToggleResults)]
     [InlineData(ConsoleKey.G, '\a', ConsoleModifiers.Control, TuiActionKind.ToggleDiagnostics)]
     [InlineData(ConsoleKey.A, '\u0001', ConsoleModifiers.Control, TuiActionKind.ToggleRecording)]
@@ -170,6 +172,28 @@ public sealed class TuiInteractionTests
             TestContext.Current.CancellationToken);
 
         Assert.Equal(TuiView.Help, application.State.View);
+    }
+
+    [Fact]
+    public async Task FieldDaySectionPreservesLetterO()
+    {
+        await using InProcessMorseRunnerClient client =
+            InProcessMorseRunnerClient.CreateDefault();
+        using var application = new TuiApplication(client, isHosted: false);
+        application.State.ContestIndex = ContestCatalog.All
+            .Select((contest, index) => (contest, index))
+            .Single(item => item.contest.Id.Value == "scFieldDay")
+            .index;
+        application.State.ActiveField = (int)EntryFocusTarget.Exchange2;
+
+        await application.HandleAsync(
+            new(TuiActionKind.InsertCharacter, 'O'),
+            TestContext.Current.CancellationToken);
+        await application.HandleAsync(
+            new(TuiActionKind.InsertCharacter, 'H'),
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal("OH", application.State.Exchange2);
     }
 
     [Fact]
@@ -752,6 +776,35 @@ public sealed class TuiInteractionTests
     }
 
     [Fact]
+    public void RendererDefersProvisionalQsoCorrectionsLikeCe()
+    {
+        var state = new TuiState
+        {
+            Qsos =
+            [
+                new Qso
+                {
+                    Timestamp = DateTimeOffset.UnixEpoch,
+                    Call = "AA6FD",
+                    Exchange1 = "1B",
+                    Exchange2 = "CO",
+                    AwaitingStationConfirmation = true,
+                    ExchangeError = LogError.Nil,
+                    ErrorText = "NIL",
+                },
+            ],
+        };
+
+        string rendered = TuiRenderer.Render(state, 140, 40);
+        string qsoRow = rendered
+            .Split(Environment.NewLine)
+            .Single(line => line.Contains("AA6FD", StringComparison.Ordinal));
+
+        Assert.DoesNotContain("PENDING", qsoRow, StringComparison.Ordinal);
+        Assert.DoesNotContain("NIL", qsoRow, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void RendererAddsAnsiStylingOnlyWhenRequested()
     {
         var state = new TuiState();
@@ -761,7 +814,84 @@ public sealed class TuiInteractionTests
 
         Assert.DoesNotContain("\u001b[", plain, StringComparison.Ordinal);
         Assert.Contains("\u001b[", styled, StringComparison.Ordinal);
+        Assert.Contains("\u001b[1;97;44m", styled, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u001b[1;30;46m", styled, StringComparison.Ordinal);
         Assert.False(styled.EndsWith(Environment.NewLine, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void RendererAlignsKeyerRowsWhenTheTerminalIsWideEnough()
+    {
+        string[] lines = TuiRenderer.Render(new TuiState(), 160, 28)
+            .Split(Environment.NewLine);
+
+        Assert.Equal(lines[13].IndexOf("F1", StringComparison.Ordinal),
+            lines[14].IndexOf("F9", StringComparison.Ordinal));
+        Assert.Equal(lines[13].IndexOf("F2", StringComparison.Ordinal),
+            lines[14].IndexOf("Shift+F9", StringComparison.Ordinal));
+        Assert.Equal(lines[13].IndexOf("F3", StringComparison.Ordinal),
+            lines[14].IndexOf("Ctrl+F9", StringComparison.Ordinal));
+        Assert.Equal(lines[13].IndexOf("F4", StringComparison.Ordinal),
+            lines[14].IndexOf("F10", StringComparison.Ordinal));
+        Assert.Equal(lines[13].IndexOf("F5", StringComparison.Ordinal),
+            lines[14].IndexOf("Enter", StringComparison.Ordinal));
+        Assert.Equal(lines[13].IndexOf("HIS CALL", StringComparison.Ordinal),
+            lines[14].IndexOf("SEND", StringComparison.Ordinal));
+        Assert.Equal(lines[13].IndexOf("F6", StringComparison.Ordinal),
+            lines[14].IndexOf("F11", StringComparison.Ordinal));
+        Assert.DoesNotContain("ESM", String.Join(Environment.NewLine, lines), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RendererShowsSetupAndSettingsShortcuts()
+    {
+        string rendered = TuiRenderer.Render(new TuiState(), 160, 28);
+
+        Assert.Contains("Ctrl+Left/Right contest", rendered, StringComparison.Ordinal);
+        Assert.Contains("Ctrl/Alt+S settings", rendered, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void RendererAlignsSessionValuesAndConditions()
+    {
+        var state = new TuiState();
+        string[] lines = TuiRenderer.Render(state, 160, 28)
+            .Split(Environment.NewLine);
+
+        int contestValue = lines[4].IndexOf(
+            state.Contest.DisplayName,
+            StringComparison.Ordinal);
+        Assert.Equal(lines[4].IndexOf("CONTEST", StringComparison.Ordinal) + 10,
+            contestValue);
+        Assert.Equal(29, lines[4].IndexOf("MODE", StringComparison.Ordinal));
+        Assert.Equal(56, lines[4].IndexOf("DURATION", StringComparison.Ordinal));
+        Assert.Equal(
+            lines[5].IndexOf("CONDITIONS", StringComparison.Ordinal) + 12,
+            lines[5].IndexOf("QSK", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void RendererPlacesCursorAtTheEndOfTheActiveEntryField()
+    {
+        var state = new TuiState
+        {
+            Call = "K1ABC",
+            ActiveField = (int)EntryFocusTarget.Call,
+        };
+
+        (int Row, int Column) cursor = Assert.IsType<(int Row, int Column)>(
+            TuiRenderer.GetInputCursor(state, 100, 28));
+
+        Assert.Equal(9, cursor.Row);
+        Assert.Equal(7, cursor.Column);
+    }
+
+    [Fact]
+    public void RendererHidesTheEntryCursorOutsideTheOperatorView()
+    {
+        var state = new TuiState { View = TuiView.Settings };
+
+        Assert.Null(TuiRenderer.GetInputCursor(state, 100, 28));
     }
 
     [Fact]

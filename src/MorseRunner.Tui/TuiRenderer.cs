@@ -49,6 +49,58 @@ public static class TuiRenderer
         return canvas.Render(useColor);
     }
 
+    public static (int Row, int Column)? GetInputCursor(
+        TuiState state,
+        int width,
+        int height)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        width = Math.Max(1, width);
+        height = Math.Max(1, height);
+
+        if (state.View != TuiView.Operator)
+        {
+            return null;
+        }
+
+        if (width < StandardMinimumWidth || height < StandardMinimumHeight)
+        {
+            if (height < 8 || state.ActiveField != 0)
+            {
+                return null;
+            }
+
+            int compactOffset = Math.Min(
+                state.Call.Length,
+                Math.Max(0, width - 2));
+            return (Row: 4, Column: Math.Min(width - 1, 1 + compactOffset));
+        }
+
+        IReadOnlyList<int> fields = state.VisibleEntryFields;
+        int visibleIndex = -1;
+        for (int index = 0; index < fields.Count; index++)
+        {
+            if (fields[index] == state.ActiveField)
+            {
+                visibleIndex = index;
+                break;
+            }
+        }
+
+        if (visibleIndex < 0)
+        {
+            return null;
+        }
+
+        int innerWidth = width - 2;
+        int left = 1 + (visibleIndex * innerWidth / fields.Count);
+        int right = 1 + ((visibleIndex + 1) * innerWidth / fields.Count);
+        int valueWidth = Math.Max(1, right - left - 2);
+        string value = state.Fields[state.ActiveField];
+        int entryOffset = Math.Min(value.Length, Math.Max(0, valueWidth - 1));
+        return (Row: 9, Column: left + 1 + entryOffset);
+    }
+
     private static void RenderSettings(
         TuiState state,
         TerminalCanvas canvas)
@@ -124,7 +176,7 @@ public static class TuiRenderer
         canvas.WriteRight(
             canvas.Height - 2,
             2,
-            "Esc or Ctrl+S returns",
+            "Esc, Ctrl+S, or Alt+S returns",
             CellStyle.Muted);
     }
 
@@ -320,19 +372,36 @@ public static class TuiRenderer
         TerminalCanvas canvas)
     {
         canvas.DrawBox(0, 3, canvas.Width - 1, 6, " SESSION ");
-        canvas.Write(4, 2, "CONTEST", CellStyle.Border);
-        canvas.Write(4, 11, state.Contest.DisplayName, CellStyle.Value);
-        canvas.Write(4, 29, "MODE", CellStyle.Border);
-        canvas.Write(4, 35, RunModeName(state.RunMode), CellStyle.Value);
-        canvas.Write(4, 56, "DURATION", CellStyle.Border);
-        canvas.Write(
+        const int sessionColumnWidth = 27;
+        const int sessionValueOffset = 10;
+        WriteSessionField(
+            canvas,
             4,
-            66,
-            DurationName(state.DurationMinutes),
-            CellStyle.Value);
+            2,
+            sessionValueOffset,
+            "CONTEST",
+            state.Contest.DisplayName);
+        WriteSessionField(
+            canvas,
+            4,
+            2 + sessionColumnWidth,
+            sessionValueOffset,
+            "MODE",
+            RunModeName(state.RunMode));
+        WriteSessionField(
+            canvas,
+            4,
+            2 + (2 * sessionColumnWidth),
+            sessionValueOffset,
+            "DURATION",
+            DurationName(state.DurationMinutes));
+        string setupHints = canvas.Width >= 145
+            ? "Ctrl+Left/Right contest  Alt+Left/Right mode  Ctrl+D duration"
+            : "Ctrl+Left/Right contest";
+        canvas.WriteRight(4, 2, setupHints, CellStyle.Muted);
 
         canvas.Write(5, 2, "CONDITIONS", CellStyle.Border);
-        int column = 14;
+        int column = 2 + "CONDITIONS".Length + 2;
         column = WriteToggle(canvas, 5, column, "QSK", state.Qsk);
         column = WriteToggle(canvas, 5, column, "QSB", state.Qsb);
         column = WriteToggle(canvas, 5, column, "QRM", state.Qrm);
@@ -344,6 +413,18 @@ public static class TuiRenderer
             2,
             "Ctrl+1..6 toggle",
             CellStyle.Muted);
+    }
+
+    private static void WriteSessionField(
+        TerminalCanvas canvas,
+        int row,
+        int column,
+        int valueOffset,
+        string label,
+        string value)
+    {
+        canvas.Write(row, column, label, CellStyle.Border);
+        canvas.Write(row, column + valueOffset, value, CellStyle.Value);
     }
 
     private static int WriteToggle(
@@ -400,59 +481,106 @@ public static class TuiRenderer
         canvas.WriteRight(
             10,
             2,
-            "Enter ESM  F11 wipes",
+            "Enter sends  F11 wipes",
             CellStyle.Muted);
     }
 
     private static void RenderActions(TerminalCanvas canvas)
     {
         canvas.DrawBox(0, 12, canvas.Width - 1, 15, " KEYER ");
-        WriteKeyHints(
-            canvas,
-            13,
-            [
-                ("F1", "CQ"),
-                ("F2", "EXCH"),
-                ("F3", "TU"),
-                ("F4", "MY CALL"),
-                ("F5", "HIS CALL"),
-                ("F6", "B4"),
-                ("F7", "?"),
-                ("F8", "NIL"),
-                ("F12", "NR?"),
-            ]);
-        WriteKeyHints(
-            canvas,
-            14,
-            [
-                ("F9", "START"),
-                ("Shift+F9", "SINGLE"),
-                ("Ctrl+F9", "HST"),
-                ("F10", "STOP"),
-                ("Enter", "ESM"),
-                ("F11", "WIPE"),
-            ]);
+        (string Key, string Label)[] primaryHints =
+        [
+            ("F1", "CQ"),
+            ("F2", "EXCH"),
+            ("F3", "TU"),
+            ("F4", "MY CALL"),
+            ("F5", "HIS CALL"),
+            ("F6", "B4"),
+            ("F7", "?"),
+            ("F8", "NIL"),
+            ("F12", "NR?"),
+        ];
+        (string Key, string Label)[] secondaryHints =
+        [
+            ("F9", "START"),
+            ("Shift+F9", "SINGLE"),
+            ("Ctrl+F9", "HST"),
+            ("F10", "STOP"),
+            ("Enter", "SEND"),
+            ("F11", "WIPE"),
+        ];
+        KeyHintLayout? sharedLayout = CreateKeyHintLayout(
+            canvas.Width,
+            primaryHints,
+            secondaryHints);
+        WriteKeyHints(canvas, 13, primaryHints, sharedLayout);
+        WriteKeyHints(canvas, 14, secondaryHints, sharedLayout);
     }
 
     private static void WriteKeyHints(
         TerminalCanvas canvas,
         int row,
-        IReadOnlyList<(string Key, string Label)> hints)
+        (string Key, string Label)[] hints,
+        KeyHintLayout? layout = null)
     {
         int column = 2;
-        foreach ((string key, string label) in hints)
+        for (int index = 0; index < hints.Length; index++)
         {
+            (string key, string label) = hints[index];
+            if (layout is not null)
+            {
+                column = layout.Columns[index];
+            }
+
             if (column >= canvas.Width - 3)
             {
                 break;
             }
 
             canvas.Write(row, column, $" {key} ", CellStyle.Key);
-            column += key.Length + 2;
-            canvas.Write(row, column, $" {label}", CellStyle.Muted);
-            column += label.Length + 3;
+            int keyLength = layout?.KeyLengths[index] ?? key.Length;
+            int labelColumn = column + keyLength + 3;
+            canvas.Write(row, labelColumn, label, CellStyle.Muted);
+            column = labelColumn + label.Length + 2;
         }
     }
+
+    private static KeyHintLayout? CreateKeyHintLayout(
+        int canvasWidth,
+        (string Key, string Label)[] primaryHints,
+        (string Key, string Label)[] secondaryHints)
+    {
+        int count = Math.Max(primaryHints.Length, secondaryHints.Length);
+        var columns = new int[count];
+        var keyLengths = new int[count];
+        int column = 2;
+        for (int index = 0; index < count; index++)
+        {
+            columns[index] = column;
+            int primaryKeyLength = index < primaryHints.Length
+                ? primaryHints[index].Key.Length
+                : 0;
+            int secondaryKeyLength = index < secondaryHints.Length
+                ? secondaryHints[index].Key.Length
+                : 0;
+            int primaryLabelLength = index < primaryHints.Length
+                ? primaryHints[index].Label.Length
+                : 0;
+            int secondaryLabelLength = index < secondaryHints.Length
+                ? secondaryHints[index].Label.Length
+                : 0;
+            keyLengths[index] = Math.Max(primaryKeyLength, secondaryKeyLength);
+            column += keyLengths[index]
+                + Math.Max(primaryLabelLength, secondaryLabelLength)
+                + 5;
+        }
+
+        return column <= canvasWidth - 1
+            ? new KeyHintLayout(columns, keyLengths)
+            : null;
+    }
+
+    private sealed record KeyHintLayout(int[] Columns, int[] KeyLengths);
 
     private static void RenderLog(
         TuiState state,
@@ -598,9 +726,9 @@ public static class TuiRenderer
                 ? "Tab fields  Up/Down RIT  PgUp/PgDn WPM"
                 : "Tab fields  Up/Down RIT";
         string viewHints = canvas.Width >= 125
-            ? "? help outside CALL  Ctrl+S settings  Ctrl+T results  Ctrl+G diagnostics"
+            ? "? help outside CALL  Ctrl/Alt+S settings  Ctrl+T results  Ctrl+G diagnostics"
             : canvas.Width >= 90
-                ? "? help outside CALL  Ctrl+S/T/G views"
+                ? "? help outside CALL  Ctrl/Alt+S settings  Ctrl+T/G views"
                 : "? help outside CALL  Ctrl+Q quit";
         canvas.Write(top + 2, 2, radioHints, CellStyle.Muted);
         canvas.WriteRight(top + 2, 2, viewHints, CellStyle.Muted);
@@ -702,7 +830,7 @@ public static class TuiRenderer
             "F1 CQ        F2 Exchange     F3 TU          F4 My call",
             "F5 His call  F6 QSO B4       F7 ?           F8 NIL",
             "F9 Pile-Up   Shift+F9 Single Ctrl+F9 HST    F10 Stop",
-            "F11 Wipe     F12 NR?          Enter ESM",
+            "F11 Wipe     F12 NR?          Enter Send",
             "",
             "Insert or semicolon sends his call and exchange.",
             "In the callsign field, ? enters a CE wildcard; elsewhere it opens Help.",
@@ -714,7 +842,7 @@ public static class TuiRenderer
             "Alt+Left/Right changes run mode. Ctrl+D changes duration.",
             "Alt+Up/Down selects a logged QSO; callsign information is optional.",
             "Ctrl+1..6 toggles QSK, QSB, QRM, QRN, Flutter, and LIDs.",
-            "Ctrl+S settings, Ctrl+T results, Ctrl+G diagnostics.",
+            "Ctrl+S or Alt+S settings, Ctrl+T results, Ctrl+G diagnostics.",
             "Ctrl+A toggles WAV recording for the next local session.",
             "Ctrl+E exports JSON. Ctrl+Shift+E exports Cabrillo.",
             "Ctrl+O opens the latest completed WAV recording.",
@@ -999,14 +1127,17 @@ public static class TuiRenderer
                 CellStyle.Border => "\u001b[0;36m",
                 CellStyle.Title => "\u001b[1;36m",
                 CellStyle.Accent => "\u001b[1;33m",
-                CellStyle.Active => "\u001b[1;30;46m",
+                // Bright text is essential here: terminals commonly render
+                // black ANSI text on a blue/cyan background as low-contrast
+                // gray, especially in Windows Terminal themes.
+                CellStyle.Active => "\u001b[1;97;44m",
                 CellStyle.Muted => "\u001b[0;90m",
                 CellStyle.Good => "\u001b[1;32m",
                 CellStyle.Warning => "\u001b[1;33m",
                 CellStyle.Error => "\u001b[1;31m",
                 CellStyle.Value => "\u001b[1;37m",
                 CellStyle.Call => "\u001b[1;33m",
-                CellStyle.Key => "\u001b[1;30;46m",
+                CellStyle.Key => "\u001b[1;97;44m",
                 _ => "\u001b[0m",
             };
     }
