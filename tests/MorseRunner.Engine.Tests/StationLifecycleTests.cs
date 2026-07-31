@@ -49,6 +49,65 @@ public sealed class StationLifecycleTests
     }
 
     [Fact]
+    public async Task StopClearsLiveCallerStateFromTheCompletedSnapshot()
+    {
+        await using MorseRunnerEngine engine = new(_ => new NullAudioSink());
+        SessionHandle handle = await engine.CreateSessionAsync(
+            SessionSettings.CreateDefault(seed: 12_345) with
+            {
+                RunModeId = new("rmPileup"),
+                Activity = 9,
+            },
+            TestContext.Current.CancellationToken);
+        await StartAndAdvanceAsync(engine, handle.SessionId, blocks: 4);
+        await SendAsync(engine, handle.SessionId, OperatorIntent.Cq, String.Empty);
+        await AdvanceUntilAsync(
+            engine,
+            handle.SessionId,
+            snapshot => (snapshot.ActiveStations ?? []).Count > 0,
+            "a caller joined before stop");
+
+        CommandResult stop = await engine.ExecuteAsync(
+            new StopSessionCommand(
+                RequestId.New(),
+                handle.SessionId,
+                TestClient),
+            TestContext.Current.CancellationToken);
+        SessionSnapshot completed = engine.GetSnapshot(handle.SessionId);
+
+        Assert.True(stop.Accepted);
+        Assert.Equal(SessionState.Completed, completed.State);
+        Assert.Empty(completed.ActiveStations ?? []);
+        Assert.Null(completed.ActiveOperatorState);
+        Assert.Null(completed.LastCaller);
+    }
+
+    [Fact]
+    public async Task CompletedSessionDoesNotReportItsStoppedAudioSinkAsAFault()
+    {
+        var sink = new CompletionAwareMetricsSink();
+        await using MorseRunnerEngine engine = new(_ => sink);
+        SessionHandle handle = await engine.CreateSessionAsync(
+            SessionSettings.CreateDefault(seed: 12_345),
+            TestContext.Current.CancellationToken);
+        await StartAndAdvanceAsync(engine, handle.SessionId, blocks: 1);
+
+        CommandResult stop = await engine.ExecuteAsync(
+            new StopSessionCommand(
+                RequestId.New(),
+                handle.SessionId,
+                TestClient),
+            TestContext.Current.CancellationToken);
+        SessionSnapshot completed = engine.GetSnapshot(handle.SessionId);
+
+        Assert.True(stop.Accepted);
+        Assert.True(sink.IsStopped);
+        Assert.Equal(SessionState.Completed, completed.State);
+        Assert.True(completed.AudioOutputHealthy);
+        Assert.Equal(0, completed.AudioQueuedBlocks);
+    }
+
+    [Fact]
     public async Task ContinuousActivityIsSessionScopedAndReportedInSnapshots()
     {
         await using MorseRunnerEngine engine = new(_ => new NullAudioSink());
@@ -967,5 +1026,36 @@ public sealed class StationLifecycleTests
             _hash.Dispose();
             return ValueTask.CompletedTask;
         }
+    }
+
+    private sealed class CompletionAwareMetricsSink :
+        IAudioSink,
+        IAudioSinkMetricsSource
+    {
+        public bool IsStopped { get; private set; }
+
+        public ValueTask InitializeAsync(
+            SessionId sessionId,
+            AudioStreamFormat format,
+            CancellationToken cancellationToken) => ValueTask.CompletedTask;
+
+        public ValueTask WriteAsync(
+            ReadOnlyMemory<float> samples,
+            long simulationBlock,
+            CancellationToken cancellationToken) => ValueTask.CompletedTask;
+
+        public ValueTask CompleteAsync(CancellationToken cancellationToken)
+        {
+            IsStopped = true;
+            return ValueTask.CompletedTask;
+        }
+
+        public AudioSinkMetrics GetMetrics() => new(
+            QueuedBlocks: IsStopped ? 0 : 2,
+            UnderrunCount: 0,
+            DroppedBlockCount: 0,
+            IsHealthy: !IsStopped);
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }
