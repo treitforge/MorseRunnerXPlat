@@ -17,7 +17,7 @@ public sealed class InProcessClientTests
         SessionHandle handle = await client.CreateSessionAsync(
             SessionSettings.CreateDefault(seed: 42) with
             {
-                Activity = 5,
+                Activity = 9,
             },
             TestContext.Current.CancellationToken);
         ClientId clientId = new("client-tests");
@@ -28,11 +28,22 @@ public sealed class InProcessClientTests
                 clientId),
             TestContext.Current.CancellationToken);
         await client.ExecuteAsync(
+            new SendOperatorIntentCommand(
+                RequestId.New(),
+                handle.SessionId,
+                clientId,
+                OperatorIntent.Cq,
+                String.Empty,
+                String.Empty,
+                String.Empty,
+                String.Empty),
+            TestContext.Current.CancellationToken);
+        await client.ExecuteAsync(
             new AdvanceSimulationCommand(
                 RequestId.New(),
                 handle.SessionId,
                 clientId,
-                BlockCount: 8),
+                BlockCount: 512),
             TestContext.Current.CancellationToken);
         SessionSnapshot snapshot = await client.GetSnapshotAsync(
             handle.SessionId,
@@ -40,7 +51,7 @@ public sealed class InProcessClientTests
 
         Assert.True(info.IsInProcess);
         Assert.Contains("deterministic-scenarios", info.Capabilities);
-        Assert.Equal(8, snapshot.SimulationBlock);
+        Assert.Equal(512, snapshot.SimulationBlock);
         Assert.NotNull(snapshot.LastCaller);
     }
 

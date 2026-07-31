@@ -285,6 +285,12 @@ public static class TransportMapper
                     Enabled = condition.Enabled,
                 };
                 break;
+            case Domain.SetCallerActivityCommand activity:
+                message.SetCallerActivity = new()
+                {
+                    Continuous = activity.Continuous,
+                };
+                break;
             case Domain.LogQsoCommand qso:
                 message.LogQso = new()
                 {
@@ -398,6 +404,13 @@ public static class TransportMapper
                     ToDomain(value.SetRadioCondition.Condition),
                     value.SetRadioCondition.Enabled,
                     revision),
+            Contract.CommandEnvelope.PayloadOneofCase.SetCallerActivity =>
+                new Domain.SetCallerActivityCommand(
+                    requestId,
+                    sessionId,
+                    clientId,
+                    value.SetCallerActivity.Continuous,
+                    revision),
             Contract.CommandEnvelope.PayloadOneofCase.LogQso =>
                 new Domain.LogQsoCommand(
                     requestId,
@@ -448,6 +461,7 @@ public static class TransportMapper
             QsbEnabled = value.QsbEnabled,
             CurrentMonitorLevelDb = value.CurrentMonitorLevelDb,
             QskEnabled = value.QskEnabled,
+            ContinuousActivity = value.ContinuousActivity,
         };
         if (lease is not null)
         {
@@ -496,7 +510,8 @@ public static class TransportMapper
             value.ActiveStations.Select(ToDomain).ToArray(),
             value.QsbEnabled,
             value.CurrentMonitorLevelDb,
-            value.QskEnabled);
+            value.QskEnabled,
+            value.ContinuousActivity);
 
     private static Contract.ActiveStationMessage ToTransport(
         Domain.ActiveStationSnapshot value) =>

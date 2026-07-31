@@ -71,11 +71,16 @@ public sealed class HeadlessUiTests
         Assert.NotNull(cwSpeedInput);
         Assert.Equal(10m, cwSpeedInput.Minimum);
         Assert.Equal(120m, cwSpeedInput.Maximum);
-        NumericUpDown? durationInput =
-            window.FindControl<NumericUpDown>("DurationInput");
+        ComboBox? durationInput =
+            window.FindControl<ComboBox>("DurationInput");
         Assert.NotNull(durationInput);
-        Assert.Equal(1m, durationInput.Minimum);
-        Assert.Equal(240m, durationInput.Maximum);
+        Assert.Equal(
+            CeSettingOptions.DurationMinutes,
+            Assert.IsAssignableFrom<IReadOnlyList<int>>(durationInput.ItemsSource));
+        Assert.NotNull(window.FindControl<ComboBox>("PitchSelector"));
+        Assert.NotNull(window.FindControl<ComboBox>("BandwidthSelector"));
+        Assert.NotNull(window.FindControl<ComboBox>("ReceiveBelowInput"));
+        Assert.NotNull(window.FindControl<ComboBox>("ReceiveAboveInput"));
         Assert.NotNull(
             window.FindControl<ComboBox>("AudioOutputDeviceSelector"));
         Assert.True(window.Bounds.Width >= window.MinWidth);
@@ -123,7 +128,19 @@ public sealed class HeadlessUiTests
                     246,
                     54_321,
                     "CQ WPX",
-                    "05:00.000"));
+                    "05:00.000",
+                    [
+                        new(
+                            "00:04:59",
+                            "K1ABC",
+                            "599",
+                            "001",
+                            string.Empty,
+                            1,
+                            IsDuplicate: false,
+                            AwaitingStationConfirmation: false,
+                            ErrorText: string.Empty),
+                    ]));
             scoreWindow.Show();
             string scorePath = Path.Combine(
                 directory,

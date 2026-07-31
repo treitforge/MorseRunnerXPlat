@@ -29,6 +29,7 @@ public sealed class TuiApplication : IDisposable
     private readonly string? _resultsDirectory;
     private readonly Func<string, Task> _artifactLauncher;
     private readonly bool _forceNoColor;
+    private readonly DxccDatabase _dxccDatabase = new();
     private SessionId? _sessionId;
     private Task? _subscriptionTask;
     private SessionId? _recordedResultSessionId;
@@ -249,6 +250,18 @@ public sealed class TuiApplication : IDisposable
             case TuiActionKind.InsertCharacter:
                 InsertCharacter(action.Character);
                 break;
+            case TuiActionKind.ContextualQuestionMark:
+                if (State.View == TuiView.Operator && State.ActiveField == 0)
+                {
+                    InsertCharacter('?');
+                }
+                else
+                {
+                    State.View = State.View == TuiView.Help
+                        ? TuiView.Operator
+                        : TuiView.Help;
+                }
+                break;
             case TuiActionKind.Backspace:
                 Backspace();
                 break;
@@ -349,6 +362,9 @@ public sealed class TuiApplication : IDisposable
                 break;
             case TuiActionKind.Wipe:
                 await WipeAsync(cancellationToken);
+                break;
+            case TuiActionKind.ToggleContinuousActivity:
+                await SetContinuousActivityAsync(cancellationToken);
                 break;
             case TuiActionKind.Abort:
                 await SendAsync(OperatorIntent.Abort, cancellationToken);
@@ -466,6 +482,12 @@ public sealed class TuiApplication : IDisposable
                     ? TuiView.Operator
                     : TuiView.Help;
                 break;
+            case TuiActionKind.PreviousLoggedQso:
+                SelectLoggedQso(-1);
+                break;
+            case TuiActionKind.NextLoggedQso:
+                SelectLoggedQso(1);
+                break;
             case TuiActionKind.Quit:
                 _quit = true;
                 break;
@@ -493,7 +515,8 @@ public sealed class TuiApplication : IDisposable
 
         await CloseSessionAsync(cancellationToken);
         State.RunModeIndex = runModeIndex;
-        State.Qsos = [];
+        NormalizeOperatorSettings();
+        SetQsos([]);
         State.Seed = SessionSeedGenerator.Create();
         var settings = new SessionSettings(
             State.Seed,
@@ -687,9 +710,9 @@ public sealed class TuiApplication : IDisposable
             : result.Message ?? "Log rejected.";
         if (result.Accepted)
         {
-            State.Qsos = await _client.ListCompletedQsosAsync(
+            SetQsos(await _client.ListCompletedQsosAsync(
                 sessionId,
-                cancellationToken);
+                cancellationToken));
             if (State.Qsos[^1].IsDuplicate)
             {
                 State.Status = $"Logged {call} as a duplicate.";
@@ -749,9 +772,9 @@ public sealed class TuiApplication : IDisposable
         State.ActiveField = (int)enter.FocusTarget;
         if (enter.ClearEntry)
         {
-            State.Qsos = await _client.ListCompletedQsosAsync(
+            SetQsos(await _client.ListCompletedQsosAsync(
                 sessionId,
-                cancellationToken);
+                cancellationToken));
             if (State.Qsos[^1].IsDuplicate)
             {
                 State.Status = $"Logged {loggedCall} as a duplicate.";
@@ -785,6 +808,31 @@ public sealed class TuiApplication : IDisposable
         State.Status = result.Accepted
             ? $"Adjusted {control}."
             : result.Message ?? "Adjustment rejected.";
+        await RefreshSnapshotAsync(cancellationToken);
+    }
+
+    private async Task SetContinuousActivityAsync(
+        CancellationToken cancellationToken)
+    {
+        if (_sessionId is not SessionId sessionId)
+        {
+            State.Status = "Start a session before changing caller activity.";
+            return;
+        }
+
+        bool continuous = !(State.Snapshot?.ContinuousActivity ?? false);
+        CommandResult result = await _client.ExecuteAsync(
+            new SetCallerActivityCommand(
+                RequestId.New(),
+                sessionId,
+                TuiClientId,
+                continuous),
+            cancellationToken);
+        State.Status = result.Accepted
+            ? continuous
+                ? "Continuous pile-up activity enabled."
+                : "Continuous pile-up activity disabled."
+            : result.Message ?? "Caller activity adjustment was rejected.";
         await RefreshSnapshotAsync(cancellationToken);
     }
 
@@ -840,11 +888,11 @@ public sealed class TuiApplication : IDisposable
                 return true;
             case TuiActionKind.NextField:
             case TuiActionKind.RitDown:
-                State.SettingsIndex = (State.SettingsIndex + 1) % 22;
+                State.SettingsIndex = (State.SettingsIndex + 1) % 23;
                 return true;
             case TuiActionKind.PreviousField:
             case TuiActionKind.RitUp:
-                State.SettingsIndex = (State.SettingsIndex + 21) % 22;
+                State.SettingsIndex = (State.SettingsIndex + 22) % 23;
                 return true;
             case TuiActionKind.IncreaseSetting:
             case TuiActionKind.EnterSendMessage:
@@ -899,27 +947,25 @@ public sealed class TuiApplication : IDisposable
                     120);
                 break;
             case 3:
-                State.PitchHz = Step(
+                State.PitchHz = NextOption(
+                    CeSettingOptions.PitchHz,
                     State.PitchHz,
-                    direction * 10,
-                    100,
-                    2_000);
+                    direction);
                 break;
             case 4:
-                State.BandwidthHz = Step(
+                State.BandwidthHz = NextOption(
+                    CeSettingOptions.BandwidthHz,
                     State.BandwidthHz,
-                    direction * 50,
-                    50,
-                    5_000);
+                    direction);
                 break;
             case 5:
                 State.Activity = Step(State.Activity, direction, 1, 9);
                 break;
             case 6:
-                State.MonitorLevelDb = Math.Clamp(
-                    State.MonitorLevelDb + direction,
-                    -60d,
-                    12d);
+                State.MonitorLevelDb = NextOption(
+                    CeSettingOptions.MonitorLevelDb,
+                    State.MonitorLevelDb,
+                    direction);
                 break;
             case 7:
                 State.ReceiveSpeedBelowWpm = NextReceiveOffset(
@@ -974,24 +1020,27 @@ public sealed class TuiApplication : IDisposable
                     4);
                 break;
             case 15:
-                State.Qsk = !State.Qsk;
+                State.ShowCallsignInformation = !State.ShowCallsignInformation;
                 break;
             case 16:
-                State.Qsb = !State.Qsb;
+                State.Qsk = !State.Qsk;
                 break;
             case 17:
-                State.Qrm = !State.Qrm;
+                State.Qsb = !State.Qsb;
                 break;
             case 18:
-                State.Qrn = !State.Qrn;
+                State.Qrm = !State.Qrm;
                 break;
             case 19:
-                State.Flutter = !State.Flutter;
+                State.Qrn = !State.Qrn;
                 break;
             case 20:
-                State.Lids = !State.Lids;
+                State.Flutter = !State.Flutter;
                 break;
             case 21:
+                State.Lids = !State.Lids;
+                break;
+            case 22:
                 ToggleRecording();
                 break;
         }
@@ -1200,6 +1249,8 @@ public sealed class TuiApplication : IDisposable
                 CultureInfo.InvariantCulture,
                 $"{State.CustomSerialNumberMinimum.ToString($"D{State.CustomSerialNumberMinimumDigits}", CultureInfo.InvariantCulture)}-{State.CustomSerialNumberExclusiveMaximum.ToString($"D{State.CustomSerialNumberMaximumDigits}", CultureInfo.InvariantCulture)}"),
             ["Station.Name"] = State.HstOperatorName,
+            ["System.ShowCallsignInfo"] = State.ShowCallsignInformation.ToString(
+                CultureInfo.InvariantCulture),
             ["Station.Qsk"] = State.Qsk.ToString(
                 CultureInfo.InvariantCulture),
             ["Station.SaveWav"] = State.RecordingEnabled.ToString(
@@ -1260,6 +1311,55 @@ public sealed class TuiApplication : IDisposable
                 cancellationToken);
             _subscriptionTask = null;
         }
+    }
+
+    private void SelectLoggedQso(int direction)
+    {
+        if (State.Qsos.Count == 0)
+        {
+            State.Status = "No logged QSO is available to select.";
+            return;
+        }
+
+        State.SelectedQsoIndex = Math.Clamp(
+            State.SelectedQsoIndex + direction,
+            0,
+            State.Qsos.Count - 1);
+        Qso qso = State.Qsos[State.SelectedQsoIndex];
+        State.Status = State.ShowCallsignInformation
+            ? DescribeStation(qso.Call)
+            : string.Empty;
+    }
+
+    private string DescribeStation(string callsign) =>
+        _dxccDatabase.TryFind(callsign, out DxccRecord? record)
+        && record is not null
+            ? $"{callsign} | {record.Entity} | {record.Continent} | CQ {record.CqZones}"
+            : callsign;
+
+    private void NormalizeOperatorSettings()
+    {
+        State.PitchHz = CeSettingOptions.NormalizePitchHz(State.PitchHz);
+        State.BandwidthHz = CeSettingOptions.NormalizeBandwidthHz(
+            State.BandwidthHz);
+        State.MonitorLevelDb = CeSettingOptions.NormalizeMonitorLevelDb(
+            State.MonitorLevelDb);
+        State.ReceiveSpeedBelowWpm =
+            CeSettingOptions.NormalizeReceiveSpeedOffset(
+                State.ReceiveSpeedBelowWpm);
+        State.ReceiveSpeedAboveWpm =
+            CeSettingOptions.NormalizeReceiveSpeedOffset(
+                State.ReceiveSpeedAboveWpm);
+        State.Activity = Math.Clamp(State.Activity, 1, 9);
+        State.WordsPerMinute = Math.Clamp(State.WordsPerMinute, 10, 120);
+    }
+
+    private void SetQsos(IReadOnlyList<Qso> qsos)
+    {
+        State.Qsos = qsos;
+        State.SelectedQsoIndex = Math.Min(
+            State.SelectedQsoIndex,
+            qsos.Count - 1);
     }
 
     private void ChangeSetup(Action change)
@@ -1462,23 +1562,28 @@ public sealed class TuiApplication : IDisposable
                 _wpmStepRate),
             1,
             20);
-        State.PitchHz = GetInt(values, "Station.Pitch", State.PitchHz);
-        State.BandwidthHz = GetInt(
-            values,
-            "Station.BandWidth",
-            State.BandwidthHz);
-        State.MonitorLevelDb = GetDouble(
-            values,
-            "Station.SelfMonVolume",
-            State.MonitorLevelDb);
-        State.ReceiveSpeedBelowWpm = GetInt(
-            values,
-            "Station.CWMinRxSpeed",
-            State.ReceiveSpeedBelowWpm);
-        State.ReceiveSpeedAboveWpm = GetInt(
-            values,
-            "Station.CWMaxRxSpeed",
-            State.ReceiveSpeedAboveWpm);
+        State.PitchHz = CeSettingOptions.NormalizePitchHz(
+            GetInt(values, "Station.Pitch", State.PitchHz));
+        State.BandwidthHz = CeSettingOptions.NormalizeBandwidthHz(
+            GetInt(
+                values,
+                "Station.BandWidth",
+                State.BandwidthHz));
+        State.MonitorLevelDb = CeSettingOptions.NormalizeMonitorLevelDb(
+            GetDouble(
+                values,
+                "Station.SelfMonVolume",
+                State.MonitorLevelDb));
+        State.ReceiveSpeedBelowWpm = CeSettingOptions.NormalizeReceiveSpeedOffset(
+            GetInt(
+                values,
+                "Station.CWMinRxSpeed",
+                State.ReceiveSpeedBelowWpm));
+        State.ReceiveSpeedAboveWpm = CeSettingOptions.NormalizeReceiveSpeedOffset(
+            GetInt(
+                values,
+                "Station.CWMaxRxSpeed",
+                State.ReceiveSpeedAboveWpm));
         State.SerialNumberRange = (SerialNumberRangeMode)Math.Clamp(
             GetInt(
                 values,
@@ -1527,12 +1632,19 @@ public sealed class TuiApplication : IDisposable
             values,
             "Station.Name",
             State.HstOperatorName);
+        State.ShowCallsignInformation = GetBool(
+            values,
+            "System.ShowCallsignInfo",
+            State.ShowCallsignInformation);
         State.Qsk = GetBool(values, "Station.Qsk", State.Qsk);
         State.RecordingEnabled = GetBool(
             values,
             "Station.SaveWav",
             State.RecordingEnabled);
-        State.Activity = GetInt(values, "Band.Activity", State.Activity);
+        State.Activity = Math.Clamp(
+            GetInt(values, "Band.Activity", State.Activity),
+            1,
+            9);
         State.Qsb = GetBool(values, "Band.Qsb", State.Qsb);
         State.Qrm = GetBool(values, "Band.Qrm", State.Qrm);
         State.Qrn = GetBool(values, "Band.Qrn", State.Qrn);
@@ -1576,10 +1688,10 @@ public sealed class TuiApplication : IDisposable
             State.RunModeIndex = runModeIndex;
         }
 
-        int duration = GetInt(
+        int duration = CeSettingOptions.NormalizeDurationMinutes(GetInt(
             values,
             "Contest.Duration",
-            State.DurationMinutes);
+            State.DurationMinutes));
         int durationIndex = -1;
         for (int index = 0;
             index < TuiState.DurationMinutesValues.Count;
@@ -1627,15 +1739,50 @@ public sealed class TuiApplication : IDisposable
             or TuiActionKind.ExportJson
             or TuiActionKind.ExportCabrillo
             or TuiActionKind.OpenRecording
+            or TuiActionKind.ContextualQuestionMark
             or TuiActionKind.ToggleHelp
             or TuiActionKind.Quit;
 
     private static int NextReceiveOffset(int current, int direction)
     {
-        int[] values = [0, 1, 2, 4, 6, 8, 10];
-        int index = Array.IndexOf(values, current);
+        IReadOnlyList<int> values = CeSettingOptions.ReceiveSpeedOffsets;
+        int index = OptionIndex(values, current);
         index = index < 0 ? 0 : index;
-        return values[Mod(index + direction, values.Length)];
+        return values[Mod(index + direction, values.Count)];
+    }
+
+    private static int NextOption(
+        IReadOnlyList<int> values,
+        int current,
+        int direction)
+    {
+        int index = OptionIndex(values, current);
+        index = index < 0 ? 0 : index;
+        return values[Mod(index + Math.Sign(direction), values.Count)];
+    }
+
+    private static double NextOption(
+        IReadOnlyList<double> values,
+        double current,
+        int direction)
+    {
+        int index = OptionIndex(values, current);
+        index = index < 0 ? 0 : index;
+        return values[Mod(index + Math.Sign(direction), values.Count)];
+    }
+
+    private static int OptionIndex<T>(IReadOnlyList<T> values, T value)
+        where T : IEquatable<T>
+    {
+        for (int index = 0; index < values.Count; index++)
+        {
+            if (values[index].Equals(value))
+            {
+                return index;
+            }
+        }
+
+        return -1;
     }
 
     private static int Mod(int value, int modulus) =>

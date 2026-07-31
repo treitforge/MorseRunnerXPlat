@@ -22,7 +22,7 @@ public sealed class TuiState
 
     public int RunModeIndex { get; set; }
 
-    public int DurationIndex { get; set; } = 30;
+    public int DurationIndex { get; set; } = 3;
 
     public int ActiveField { get; set; }
 
@@ -48,6 +48,8 @@ public sealed class TuiState
     public bool Flutter { get; set; }
 
     public bool Lids { get; set; }
+
+    public bool ShowCallsignInformation { get; set; } = true;
 
     public bool IsHosted { get; init; }
 
@@ -121,6 +123,8 @@ public sealed class TuiState
 
     public IReadOnlyList<Qso> Qsos { get; set; } = [];
 
+    public int SelectedQsoIndex { get; set; } = -1;
+
     public string[] Fields =>
         [Call, Rst, Exchange1, Exchange2];
 
@@ -129,9 +133,15 @@ public sealed class TuiState
         "etRST",
         StringComparison.Ordinal);
 
-    public IReadOnlyList<int> VisibleEntryFields => UsesRstEntry
-        ? [0, 1, 2, 3]
-        : [0, 2, 3];
+    public ContestEntryPresentation EntryPresentation =>
+        ContestEntryPresentation.For(Contest);
+
+    public IReadOnlyList<int> VisibleEntryFields =>
+    [
+        (int)EntryFocusTarget.Call,
+        .. EntryPresentation.Fields.Select(
+            static entryField => (int)entryField.Target),
+    ];
 
     public ContestDefinition Contest => ContestCatalog.All[ContestIndex];
 
@@ -147,8 +157,8 @@ public sealed class TuiState
         new("rmHst"),
     ];
 
-    public static IReadOnlyList<int> DurationMinutesValues { get; } =
-        Enumerable.Range(0, 241).ToArray();
+    public static IReadOnlyList<int> DurationMinutesValues =>
+        CeSettingOptions.DurationMinutes;
 
     public void ClearEntry()
     {

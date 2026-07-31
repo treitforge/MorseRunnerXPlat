@@ -82,6 +82,7 @@ public static class TuiRenderer
             $"CUSTOM MIN DIGITS   {state.CustomSerialNumberMinimumDigits}",
             $"CUSTOM MAX DIGITS   {state.CustomSerialNumberMaximumDigits}",
             $"HST OPERATOR        {state.HstOperatorName}",
+            $"SHOW CALLSIGN INFO  {OnOff(state.ShowCallsignInformation)}",
             $"QSK                 {OnOff(state.Qsk)}",
             $"QSB                 {OnOff(state.Qsb)}",
             $"QRM                 {OnOff(state.Qrm)}",
@@ -474,7 +475,7 @@ public static class TuiRenderer
             canvas.Write(
                 headerRow,
                 35,
-                EntryFieldLabel(state, 2),
+                state.EntryPresentation.Fields[1].Label.ToUpperInvariant(),
                 CellStyle.Border);
         }
         else
@@ -505,31 +506,51 @@ public static class TuiRenderer
                 2,
                 qso.Timestamp.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
                 CellStyle.Muted);
-            canvas.Write(row, 13, Fit(qso.Call, 13), CellStyle.Call);
+            canvas.Write(
+                row,
+                13,
+                Fit(qso.Call, 13),
+                qso.ExchangeError == LogError.Call
+                    ? CellStyle.Error
+                    : index == state.SelectedQsoIndex
+                        ? CellStyle.Active
+                        : CellStyle.Call);
             if (state.UsesRstEntry)
             {
                 canvas.Write(
                     row,
                     28,
                     qso.Rst.ToString(CultureInfo.InvariantCulture),
-                    CellStyle.Value);
+                    qso.Exchange1Error == LogError.Rst
+                        ? CellStyle.Error
+                        : CellStyle.Value);
                 canvas.Write(
                     row,
                     35,
                     Fit(JoinExchange(qso), Math.Max(1, canvas.Width - 51)),
-                    CellStyle.Value);
+                    HasExchangeError(qso) ? CellStyle.Error : CellStyle.Value);
             }
             else
             {
-                canvas.Write(row, 28, Fit(qso.Exchange1, 9), CellStyle.Value);
-                canvas.Write(row, 39, Fit(qso.Exchange2, 9), CellStyle.Value);
+                canvas.Write(
+                    row,
+                    28,
+                    Fit(qso.Exchange1, 9),
+                    HasExchange1Error(qso) ? CellStyle.Error : CellStyle.Value);
+                canvas.Write(
+                    row,
+                    39,
+                    Fit(qso.Exchange2, 9),
+                    HasExchange2Error(qso) ? CellStyle.Error : CellStyle.Value);
             }
 
             canvas.WriteRight(
                 row,
                 2,
                 QsoCorrections(qso),
-                qso.ErrorText.Length > 0 ? CellStyle.Error : CellStyle.Value);
+                QsoCorrections(qso).Length > 0
+                    ? CellStyle.Error
+                    : CellStyle.Value);
             row++;
         }
     }
@@ -577,10 +598,10 @@ public static class TuiRenderer
                 ? "Tab fields  Up/Down RIT  PgUp/PgDn WPM"
                 : "Tab fields  Up/Down RIT";
         string viewHints = canvas.Width >= 125
-            ? "? help  Ctrl+S settings  Ctrl+T results  Ctrl+G diagnostics"
+            ? "? help outside CALL  Ctrl+S settings  Ctrl+T results  Ctrl+G diagnostics"
             : canvas.Width >= 90
-                ? "? help  Ctrl+S/T/G views"
-                : "? help  Ctrl+Q quit";
+                ? "? help outside CALL  Ctrl+S/T/G views"
+                : "? help outside CALL  Ctrl+Q quit";
         canvas.Write(top + 2, 2, radioHints, CellStyle.Muted);
         canvas.WriteRight(top + 2, 2, viewHints, CellStyle.Muted);
     }
@@ -684,18 +705,21 @@ public static class TuiRenderer
             "F11 Wipe     F12 NR?          Enter ESM",
             "",
             "Insert or semicolon sends his call and exchange.",
+            "In the callsign field, ? enters a CE wildcard; elsewhere it opens Help.",
             "Period, comma, plus, or left bracket sends TU and logs.",
             "Tab and Shift+Tab move through entry fields.",
             "Up/Down changes RIT. Ctrl+Up/Down changes bandwidth.",
             "Page Up/Page Down changes speed. Escape aborts.",
             "Ctrl+Left/Right changes contest before a session.",
             "Alt+Left/Right changes run mode. Ctrl+D changes duration.",
+            "Alt+Up/Down selects a logged QSO; callsign information is optional.",
             "Ctrl+1..6 toggles QSK, QSB, QRM, QRN, Flutter, and LIDs.",
             "Ctrl+S settings, Ctrl+T results, Ctrl+G diagnostics.",
             "Ctrl+A toggles WAV recording for the next local session.",
             "Ctrl+E exports JSON. Ctrl+Shift+E exports Cabrillo.",
             "Ctrl+O opens the latest completed WAV recording.",
-            "Ctrl+P pauses, Ctrl+R resumes, Ctrl+W wipes, Ctrl+Q quits.",
+            "Ctrl+P pauses, Ctrl+R resumes, Ctrl+U keeps activity continuous.",
+            "Ctrl+W or Alt+W wipes, Ctrl+Q quits.",
             "",
             "Press ? to return.",
         ];
@@ -773,62 +797,36 @@ public static class TuiRenderer
     private static string QsoCorrections(Qso qso) =>
         qso.AwaitingStationConfirmation ? string.Empty : qso.ErrorText;
 
-    private static string CompactEntrySummary(TuiState state) =>
-        state.UsesRstEntry
-            ? $"RST {state.Rst}  {EntryFieldLabel(state, 2)} {state.Exchange1} {state.Exchange2}"
-            : $"{EntryFieldLabel(state, 2)} {state.Exchange1}  {EntryFieldLabel(state, 3)} {state.Exchange2}";
+    private static bool HasExchangeError(Qso qso) =>
+        !qso.AwaitingStationConfirmation
+        && (qso.Exchange1Error is not LogError.None and not LogError.Rst
+            || qso.Exchange1SecondaryError != LogError.None
+            || qso.Exchange2Error != LogError.None
+            || qso.Exchange2SecondaryError != LogError.None);
+
+    private static bool HasExchange1Error(Qso qso) =>
+        !qso.AwaitingStationConfirmation
+        && (qso.Exchange1Error != LogError.None
+            || qso.Exchange1SecondaryError != LogError.None);
+
+    private static bool HasExchange2Error(Qso qso) =>
+        !qso.AwaitingStationConfirmation
+        && (qso.Exchange2Error != LogError.None
+            || qso.Exchange2SecondaryError != LogError.None);
+
+    private static string CompactEntrySummary(TuiState state) => String.Join(
+        "  ",
+        state.EntryPresentation.Fields.Select(
+            field => $"{field.Label.ToUpperInvariant()} {state.Fields[(int)field.Target]}"));
 
     private static string EntryFieldLabel(TuiState state, int field) =>
         field switch
         {
-            0 => "CALLSIGN",
-            1 => "RST",
-            2 => ExchangeFieldLabel(
-                state.UsesRstEntry
-                    ? state.Contest.ExchangeType2
-                    : state.Contest.ExchangeType1,
-                state.UsesRstEntry
-                    ? state.Contest.ExchangeCaption2
-                    : state.Contest.ExchangeCaption1,
-                "EXCHANGE 1"),
-            3 => ExchangeFieldLabel(
-                state.UsesRstEntry
-                    ? ""
-                    : state.Contest.ExchangeType2,
-                state.UsesRstEntry
-                    ? ""
-                    : state.Contest.ExchangeCaption2,
-                "EXCHANGE 2"),
+            0 => "CALL",
+            1 or 2 or 3 => state.EntryPresentation.Fields.SingleOrDefault(
+                entry => (int)entry.Target == field)?.Label.ToUpperInvariant() ?? String.Empty,
             _ => throw new ArgumentOutOfRangeException(nameof(field), field, null),
         };
-
-    private static string ExchangeFieldLabel(
-        string exchangeType,
-        string caption,
-        string fallback)
-    {
-        if (!String.IsNullOrWhiteSpace(caption))
-        {
-            return caption.ToUpperInvariant();
-        }
-
-        return exchangeType switch
-        {
-            "etFdClass" => "CLASS",
-            "etArrlSection" => "SECT",
-            "etOpName" => "NAME",
-            "etNaQpExch2" => "STATE/PROV",
-            "etSSNrPrecedence" => "NR/PREC",
-            "etSSCheckSection" => "CHECK/SECT",
-            "etSerialNr" => "SERIAL",
-            "etCqZone" => "CQ ZONE",
-            "etStateProv" => "STATE/PROV",
-            "etJaPref" => "PREF/POWER",
-            "etJaCity" => "CITY/POWER",
-            "etGenericField" => "EXCHANGE",
-            _ => fallback,
-        };
-    }
 
     private static string Fit(string value, int width)
     {

@@ -146,7 +146,8 @@ public sealed record SessionSnapshot(
     IReadOnlyList<ActiveStationSnapshot>? ActiveStations = null,
     bool QsbEnabled = false,
     double CurrentMonitorLevelDb = 0d,
-    bool QskEnabled = false);
+    bool QskEnabled = false,
+    bool ContinuousActivity = false);
 
 public sealed record AudioOutputDevice(
     string Name,

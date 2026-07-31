@@ -21,6 +21,23 @@ public sealed class CompiledXamlContractTests
         Assert.Contains("x:Name=\"QsoLog\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Gesture=\"F1\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Gesture=\"F12\"", xaml, StringComparison.Ordinal);
+        Assert.Contains(
+            "Gesture=\"F11\" Command=\"{Binding WipeCommand}\"",
+            xaml,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "Gesture=\"Ctrl+U\" Command=\"{Binding ToggleContinuousActivityCommand}\"",
+            xaml,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "Gesture=\"Alt+F9\" Command=\"{Binding SpeedDownCommand}\"",
+            xaml,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "Gesture=\"Alt+F10\" Command=\"{Binding SpeedUpCommand}\"",
+            xaml,
+            StringComparison.Ordinal);
+        Assert.Contains("Score  Ctrl+F11", xaml, StringComparison.Ordinal);
         Assert.Contains("Gesture=\"Shift+F9\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Gesture=\"Ctrl+F9\"", xaml, StringComparison.Ordinal);
         Assert.True(CountOccurrences(xaml, "<KeyBinding") >= 29);
@@ -51,6 +68,9 @@ public sealed class CompiledXamlContractTests
             StringComparison.Ordinal);
         Assert.Contains("x:Name=\"CloseButton\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Click=\"CloseClick\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("LOCAL SCORE TABLE", xaml, StringComparison.Ordinal);
+        Assert.Contains("AutomationProperties.Name=\"Local score table\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("HorizontalContentAlignment\" Value=\"Stretch\"", xaml, StringComparison.Ordinal);
     }
 
     private static int CountOccurrences(string value, string token)
