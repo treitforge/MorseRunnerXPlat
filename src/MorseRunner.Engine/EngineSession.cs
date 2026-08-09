@@ -245,7 +245,8 @@ internal sealed class EngineSession : IAsyncDisposable
         get
         {
             SessionSnapshot snapshot = Volatile.Read(ref _snapshot);
-            if (_audioSink is not IAudioSinkMetricsSource source)
+            if (snapshot.State is not (SessionState.Running or SessionState.Paused)
+                || _audioSink is not IAudioSinkMetricsSource source)
             {
                 return snapshot;
             }
@@ -636,6 +637,7 @@ internal sealed class EngineSession : IAsyncDisposable
         _revision++;
         PublishEvent(SessionEventKind.Stopping, null);
         await _audioSink.CompleteAsync(_lifetime.Token);
+        ClearLiveStationState();
         _state = SessionState.Completed;
         _revision++;
         PublishEvent(SessionEventKind.Completed, null);
@@ -2303,6 +2305,21 @@ internal sealed class EngineSession : IAsyncDisposable
         _automaticTimer = null;
     }
 
+    private void ClearLiveStationState()
+    {
+        _stations.Clear();
+        _receiverSources.Clear();
+        _lastCaller = null;
+        _pendingOperatorReception = null;
+        _pendingQsoConfirmation = null;
+        _esmSentCall = null;
+        _esmExchangeSent = false;
+        _operatorMessageHasCq = false;
+        _operatorMessageHasThankYou = false;
+        _operatorMessageHasMyCall = false;
+        _continuousActivity = false;
+    }
+
     private void Reject(
         RequestRecord request,
         string errorCode,
@@ -2411,6 +2428,7 @@ internal sealed class EngineSession : IAsyncDisposable
                 UnderrunCount: 0,
                 DroppedBlockCount: 0,
                 IsHealthy: true);
+        bool audioIsActive = _state is SessionState.Running or SessionState.Paused;
         TimeSpan elapsed = TimeSpan.FromSeconds(
             (double)_renderedSamples / SimulationAudioProfile.SampleRate);
         ActiveStationSnapshot[] activeStations = _stations
@@ -2438,10 +2456,10 @@ internal sealed class EngineSession : IAsyncDisposable
             _qsoCount,
             _score,
             error,
-            metrics.QueuedBlocks,
-            metrics.UnderrunCount,
-            metrics.DroppedBlockCount,
-            metrics.IsHealthy,
+            audioIsActive ? metrics.QueuedBlocks : 0,
+            audioIsActive ? metrics.UnderrunCount : 0,
+            audioIsActive ? metrics.DroppedBlockCount : 0,
+            !audioIsActive || metrics.IsHealthy,
             _lastOperatorMessage,
             _currentWordsPerMinute,
             _currentBandwidthHz,
