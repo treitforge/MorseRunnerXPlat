@@ -565,6 +565,155 @@ public sealed class StationLifecycleTests
     }
 
     [Fact]
+    public async Task FieldDaySectionDoesNotTreatCutNumbersAsEquivalentLikeCe()
+    {
+        await using MorseRunnerEngine engine = new(_ => new NullAudioSink());
+        SessionHandle handle = await engine.CreateSessionAsync(
+            SessionSettings.CreateDefault(seed: 12_345) with
+            {
+                ContestId = new("scFieldDay"),
+                RunModeId = new("rmSingle"),
+                Activity = 9,
+            },
+            TestContext.Current.CancellationToken);
+        await StartAndAdvanceAsync(engine, handle.SessionId, blocks: 4);
+        ActiveStationSnapshot station = Assert.Single(
+            engine.GetSnapshot(handle.SessionId).ActiveStations ?? []);
+
+        await SendAsync(
+            engine,
+            handle.SessionId,
+            OperatorIntent.HisCall,
+            station.Callsign);
+        await AdvanceUntilAsync(
+            engine,
+            handle.SessionId,
+            snapshot => snapshot.ActiveOperatorState == OperatorState.NeedNumber,
+            "Field Day station accepted its callsign");
+        await SendAsync(
+            engine,
+            handle.SessionId,
+            OperatorIntent.Exchange,
+            station.Callsign,
+            string.Empty,
+            station.TrueExchange1);
+        await AdvanceUntilAsync(
+            engine,
+            handle.SessionId,
+            snapshot => snapshot.ActiveOperatorState == OperatorState.NeedEnd,
+            "Field Day station accepted its exchange");
+
+        await SendAsync(
+            engine,
+            handle.SessionId,
+            OperatorIntent.ThankYou,
+            station.Callsign);
+        string mistypedSection = station.TrueExchange2
+            .Replace('O', '0')
+            .Replace('T', '0')
+            .Replace('N', '9');
+        Assert.NotEqual(station.TrueExchange2, mistypedSection);
+
+        CommandResult logged = await engine.ExecuteAsync(
+            new LogQsoCommand(
+                RequestId.New(),
+                handle.SessionId,
+                TestClient,
+                station.Callsign,
+                string.Empty,
+                station.TrueExchange1,
+                mistypedSection),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(logged.Accepted, logged.Message);
+        await AdvanceUntilAsync(
+            engine,
+            handle.SessionId,
+            _ => !Assert.Single(engine.GetCompletedQsos(handle.SessionId))
+                .AwaitingStationConfirmation,
+            "Field Day station confirmed the QSO");
+
+        Qso confirmed = Assert.Single(engine.GetCompletedQsos(handle.SessionId));
+        Assert.Equal(LogError.Section, confirmed.ExchangeError);
+        Assert.Equal(LogError.Section, confirmed.Exchange2Error);
+        Assert.True(confirmed.HasColumnError(3));
+        Assert.Equal(station.TrueExchange2, confirmed.ErrorText);
+    }
+
+    [Fact]
+    public async Task CwtSecondFieldUsesCeNumberOrQthErrorCategory()
+    {
+        await using MorseRunnerEngine engine = new(_ => new NullAudioSink());
+        SessionHandle handle = await engine.CreateSessionAsync(
+            SessionSettings.CreateDefault(seed: 12_345) with
+            {
+                ContestId = new("scCwt"),
+                RunModeId = new("rmSingle"),
+                Activity = 9,
+            },
+            TestContext.Current.CancellationToken);
+        await StartAndAdvanceAsync(engine, handle.SessionId, blocks: 4);
+        ActiveStationSnapshot station = Assert.Single(
+            engine.GetSnapshot(handle.SessionId).ActiveStations ?? []);
+
+        await SendAsync(
+            engine,
+            handle.SessionId,
+            OperatorIntent.HisCall,
+            station.Callsign);
+        await AdvanceUntilAsync(
+            engine,
+            handle.SessionId,
+            snapshot => snapshot.ActiveOperatorState == OperatorState.NeedNumber,
+            "CWT station accepted its callsign");
+        await SendAsync(
+            engine,
+            handle.SessionId,
+            OperatorIntent.Exchange,
+            station.Callsign,
+            string.Empty,
+            station.TrueExchange1);
+        await AdvanceUntilAsync(
+            engine,
+            handle.SessionId,
+            snapshot => snapshot.ActiveOperatorState == OperatorState.NeedEnd,
+            "CWT station accepted its exchange");
+
+        await SendAsync(
+            engine,
+            handle.SessionId,
+            OperatorIntent.ThankYou,
+            station.Callsign);
+        string mistypedSecondField = station.TrueExchange2 + "X";
+        CommandResult logged = await engine.ExecuteAsync(
+            new LogQsoCommand(
+                RequestId.New(),
+                handle.SessionId,
+                TestClient,
+                station.Callsign,
+                string.Empty,
+                station.TrueExchange1,
+                mistypedSecondField),
+            TestContext.Current.CancellationToken);
+
+        Assert.True(logged.Accepted, logged.Message);
+        await AdvanceUntilAsync(
+            engine,
+            handle.SessionId,
+            _ => !Assert.Single(engine.GetCompletedQsos(handle.SessionId))
+                .AwaitingStationConfirmation,
+            "CWT station confirmed the QSO");
+
+        LogError expected = station.TrueExchange2.All(Char.IsAsciiDigit)
+            ? LogError.Number
+            : LogError.Qth;
+        Qso confirmed = Assert.Single(engine.GetCompletedQsos(handle.SessionId));
+        Assert.Equal(expected, confirmed.ExchangeError);
+        Assert.Equal(expected, confirmed.Exchange2Error);
+        Assert.Equal(station.TrueExchange2, confirmed.ErrorText);
+    }
+
+    [Fact]
     public async Task LoggingWithoutACompletedLiveStationProducesNil()
     {
         await using MorseRunnerEngine engine = new(_ => new NullAudioSink());
