@@ -396,7 +396,8 @@ public sealed class MainWindowViewModelTests
     public async Task CommandsDriveTheSessionThroughTheClientBoundary()
     {
         await using var viewModel = new MainWindowViewModel(
-            InProcessMorseRunnerClient.CreateDefault())
+            InProcessMorseRunnerClient.CreateDefault(),
+            sessionSeedFactory: () => 12_345)
         {
             Activity = 5,
         };

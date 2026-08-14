@@ -2115,28 +2115,44 @@ internal sealed class EngineSession : IAsyncDisposable
                 }
 
                 break;
-            case "scCwt" or "scSst":
-                if (!Equivalent(command.Exchange1, truth.Exchange1))
+            case "scCwt":
+                if (!TextEquivalent(command.Exchange1, truth.Exchange1))
                 {
                     exchange1 = LogError.Name;
                     corrections.Add(truth.Exchange1);
                 }
 
-                if (!Equivalent(command.Exchange2, truth.Exchange2))
+                if (!TextEquivalent(command.Exchange2, truth.Exchange2))
                 {
-                    exchange2 = LogError.Number;
+                    exchange2 = IsNumericText(truth.Exchange2)
+                        ? LogError.Number
+                        : LogError.Qth;
+                    corrections.Add(truth.Exchange2);
+                }
+
+                break;
+            case "scSst":
+                if (!TextEquivalent(command.Exchange1, truth.Exchange1))
+                {
+                    exchange1 = LogError.Name;
+                    corrections.Add(truth.Exchange1);
+                }
+
+                if (!TextEquivalent(command.Exchange2, truth.Exchange2))
+                {
+                    exchange2 = LogError.Qth;
                     corrections.Add(truth.Exchange2);
                 }
 
                 break;
             case "scFieldDay":
-                if (!Equivalent(command.Exchange1, truth.Exchange1))
+                if (!TextEquivalent(command.Exchange1, truth.Exchange1))
                 {
                     exchange1 = LogError.Class;
                     corrections.Add(truth.Exchange1);
                 }
 
-                if (!Equivalent(command.Exchange2, truth.Exchange2))
+                if (!TextEquivalent(command.Exchange2, truth.Exchange2))
                 {
                     exchange2 = LogError.Section;
                     corrections.Add(truth.Exchange2);
@@ -2144,7 +2160,7 @@ internal sealed class EngineSession : IAsyncDisposable
 
                 break;
             case "scCQWW":
-                if (!Equivalent(command.Exchange2, truth.Exchange2))
+                if (!CutNumberEquivalent(command.Exchange2, truth.Exchange2))
                 {
                     exchange2 = LogError.Zone;
                     corrections.Add(truth.Exchange2);
@@ -2152,31 +2168,53 @@ internal sealed class EngineSession : IAsyncDisposable
 
                 break;
             case "scArrlDx":
-                if (!Equivalent(command.Exchange2, truth.Exchange2))
+                bool receivingPower = StationReferenceCatalog
+                    .IsArrlDxHomeCallLocal(_settings.StationCall);
+                bool arrlDxExchangeMatches = receivingPower
+                    ? PowerEquivalent(command.Exchange2, truth.Exchange2)
+                    : TextEquivalent(command.Exchange2, truth.Exchange2);
+                if (!arrlDxExchangeMatches)
                 {
-                    exchange2 = LogError.Power;
+                    exchange2 = receivingPower
+                        ? LogError.Power
+                        : LogError.State;
                     corrections.Add(truth.Exchange2);
                 }
 
                 break;
             case "scNaQp":
-                if (!Equivalent(command.Exchange1, truth.Exchange1))
+                if (!TextEquivalent(command.Exchange1, truth.Exchange1))
                 {
                     exchange1 = LogError.Name;
                     corrections.Add(truth.Exchange1);
                 }
 
-                if (!Equivalent(command.Exchange2, truth.Exchange2))
+                bool naqpExchangeMatches = TextEquivalent(
+                    command.Exchange2,
+                    truth.Exchange2)
+                    || (truth.Exchange2.Length == 0
+                        && TextEquivalent(command.Exchange2, "DX"));
+                if (!naqpExchangeMatches)
                 {
                     exchange2 = LogError.State;
                     corrections.Add(truth.Exchange2);
                 }
 
                 break;
-            case "scAllJa" or "scAcag" or "scIaruHf":
-                if (!Equivalent(command.Exchange2, truth.Exchange2))
+            case "scAllJa" or "scAcag":
+                if (!TextEquivalent(command.Exchange2, truth.Exchange2))
                 {
-                    exchange2 = LogError.Error;
+                    exchange2 = LogError.Number;
+                    corrections.Add(truth.Exchange2);
+                }
+
+                break;
+            case "scIaruHf":
+                if (!TextEquivalent(command.Exchange2, truth.Exchange2))
+                {
+                    exchange2 = IsNumericText(truth.Exchange2)
+                        ? LogError.Zone
+                        : LogError.Society;
                     corrections.Add(truth.Exchange2);
                 }
 
@@ -2188,7 +2226,7 @@ internal sealed class EngineSession : IAsyncDisposable
                     corrections.Add(truth.Number.ToString(CultureInfo.InvariantCulture));
                 }
 
-                if (!Equivalent(evaluation.Precedence, truth.Precedence))
+                if (!TextEquivalent(evaluation.Precedence, truth.Precedence))
                 {
                     exchange1Secondary = LogError.Precedence;
                     corrections.Add(truth.Precedence);
@@ -2200,7 +2238,7 @@ internal sealed class EngineSession : IAsyncDisposable
                     corrections.Add(truth.Check.ToString("D2", CultureInfo.InvariantCulture));
                 }
 
-                if (!Equivalent(evaluation.Section, truth.Section))
+                if (!TextEquivalent(evaluation.Section, truth.Section))
                 {
                     exchange2Secondary = LogError.Section;
                     corrections.Add(truth.Section);
@@ -2231,32 +2269,46 @@ internal sealed class EngineSession : IAsyncDisposable
             corrections.Count == 0 ? "   " : string.Join(' ', corrections));
     }
 
-    private static bool Equivalent(string left, string right)
+    private static bool TextEquivalent(string left, string right) =>
+        left.Trim().Equals(
+            right.Trim(),
+            StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsNumericText(string value) => value.Length > 0
+        && value.All(Char.IsAsciiDigit);
+
+    private static bool CutNumberEquivalent(string left, string right)
     {
-        string normalizedLeft = NormalizeExchange(left);
-        string normalizedRight = NormalizeExchange(right);
-        return normalizedLeft.Equals(
-            normalizedRight,
-            StringComparison.Ordinal);
+        return TryParseCutNumber(left, out int parsedLeft)
+            && TryParseCutNumber(right, out int parsedRight)
+            && parsedLeft == parsedRight;
     }
 
-    private static string NormalizeExchange(string value)
+    private static bool PowerEquivalent(string left, string right) =>
+        NormalizePower(left).Equals(
+            NormalizePower(right),
+            StringComparison.Ordinal);
+
+    private static bool TryParseCutNumber(string value, out int number)
     {
-        string normalized = value
-            .Trim()
-            .ToUpperInvariant()
-            .Replace('N', '9')
-            .Replace('T', '0')
-            .Replace('O', '0');
-        return int.TryParse(normalized, out int number)
-            ? number.ToString(CultureInfo.InvariantCulture)
-            : normalized;
+        return int.TryParse(
+            NormalizePower(value),
+            NumberStyles.None,
+            CultureInfo.InvariantCulture,
+            out number);
     }
+
+    private static string NormalizePower(string value) => value
+        .Trim()
+        .ToUpperInvariant()
+        .Replace('T', '0')
+        .Replace('O', '0')
+        .Replace('A', '1')
+        .Replace('N', '9');
 
     private static int ParseRst(string? value)
     {
-        string normalized = NormalizeExchange(value ?? string.Empty);
-        return int.TryParse(normalized, out int rst) ? rst : 0;
+        return CqWpxContestRules.ParseRst(value ?? string.Empty);
     }
 
     private CommandResult ApplyControlExpired(

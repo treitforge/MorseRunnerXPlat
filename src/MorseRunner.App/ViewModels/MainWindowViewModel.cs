@@ -135,6 +135,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
     private readonly HighScoreStore? _highScoreStore;
     private readonly string? _resultsDirectory;
     private readonly DxccDatabase _dxccDatabase;
+    private readonly Func<int> _sessionSeedFactory;
     private readonly IReadOnlyList<int> _durationOptions =
         CeSettingOptions.DurationMinutes;
     private readonly IReadOnlyList<int> _pitchOptions = CeSettingOptions.PitchHz;
@@ -220,7 +221,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         SettingsStore? settingsStore = null,
         HighScoreStore? highScoreStore = null,
         string? resultsDirectory = null,
-        DxccDatabase? dxccDatabase = null)
+        DxccDatabase? dxccDatabase = null,
+        Func<int>? sessionSeedFactory = null)
     {
         _client = client ?? throw new ArgumentNullException(nameof(client));
         _uiContext = uiContext ?? SynchronizationContext.Current;
@@ -229,6 +231,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
         _highScoreStore = highScoreStore;
         _resultsDirectory = resultsDirectory;
         _dxccDatabase = dxccDatabase ?? new DxccDatabase();
+        _sessionSeedFactory = sessionSeedFactory ?? SessionSeedGenerator.Create;
         Contests = ContestCatalog.All
             .Select(contest => new ContestOption(contest.Id, contest.DisplayName))
             .ToArray();
@@ -1202,7 +1205,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IAsyncDisposab
                 await CloseCurrentSessionAsync();
             }
 
-            Seed = SessionSeedGenerator.Create();
+            Seed = _sessionSeedFactory();
             var settings = new SessionSettings(
                 Seed,
                 SelectedContest.Id,
