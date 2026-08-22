@@ -2,6 +2,7 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
@@ -14,5 +15,9 @@
     <ProjectReference Include="..\MorseRunner.Client\MorseRunner.Client.csproj" />
     <ProjectReference Include="..\MorseRunner.Domain\MorseRunner.Domain.csproj" />
     <ProjectReference Include="..\MorseRunner.Infrastructure\MorseRunner.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AvaloniaResource Include="Assets\AppIcon.ico" />
   </ItemGroup>
 </Project>
