@@ -6,6 +6,7 @@
     xmlns:domain="using:MorseRunner.Domain"
     xmlns:viewModels="using:MorseRunner.App.ViewModels"
     Title="MorseRunnerXPlat"
+    Icon="/Assets/AppIcon.ico"
     Width="1240"
     Height="820"
     MinWidth="980"
